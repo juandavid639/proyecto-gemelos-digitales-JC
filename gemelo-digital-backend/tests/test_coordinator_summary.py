@@ -367,6 +367,86 @@ class TestCache:
         assert b["content"]["topics"] == 1
 
 
+class FakeStore:
+    """Reemplaza la tabla coordinator_course_summaries."""
+
+    def __init__(self, rows=None):
+        self.rows = dict(rows or {})
+        self.saved = []
+        self.loads = 0
+
+    async def load_many(self, ids):
+        self.loads += 1
+        return {i: self.rows[i] for i in ids if i in self.rows}
+
+    async def save(self, ou, summary, generated_at):
+        self.saved.append(ou)
+        self.rows[ou] = (summary, generated_at)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    st = FakeStore()
+    monkeypatch.setattr(cs, "_store_load_many", st.load_many)
+    monkeypatch.setattr(cs, "_store_save", st.save)
+    return st
+
+
+class TestPersistentCache:
+    async def test_guarda_el_resumen_y_lo_reutiliza_tras_reinicio(self, store):
+        src = FakeSource()
+        a = await cs.get_course_summary(src, 7)
+        assert a["fromCache"] is False and store.saved == [7]
+        cs.clear_summary_cache()  # simula reinicio / otro proceso
+        b = await cs.get_course_summary(src, 7)
+        assert b["fromCache"] is True and b["cacheSource"] == "db"
+        assert src.calls["content"] == 1
+
+    async def test_resumen_guardado_viejo_se_recalcula(self, store):
+        src = FakeSource()
+        old = cs._utcnow() - timedelta(seconds=cs.SUMMARY_DB_TTL_S + 60)
+        store.rows[7] = ({"orgUnitId": 7, "content": {"topics": 0}}, old)
+        out = await cs.get_course_summary(src, 7)
+        assert out["fromCache"] is False and src.calls["content"] == 1
+
+    async def test_cached_only_no_consulta_brightspace(self, store):
+        src = FakeSource()
+        old = cs._utcnow() - timedelta(seconds=cs.SUMMARY_DB_TTL_S + 60)
+        store.rows[7] = ({"orgUnitId": 7}, old)
+        viejo = await cs.get_course_summary(src, 7, cached_only=True)
+        assert viejo["stale"] is True and viejo["fromCache"] is True
+        nuevo = await cs.get_course_summary(src, 8, cached_only=True)
+        assert nuevo == {"orgUnitId": 8, "pending": True}
+        assert src.calls == {}
+
+    async def test_no_guarda_resumenes_con_errores(self, store):
+        await cs.get_course_summary(FakeSource(fail={"content"}), 7)
+        assert store.saved == []
+
+    async def test_refresh_ignora_lo_guardado(self, store):
+        src = FakeSource()
+        store.rows[7] = ({"orgUnitId": 7}, cs._utcnow())
+        out = await cs.get_course_summary(src, 7, refresh=True)
+        assert out["fromCache"] is False and src.calls["content"] == 1
+
+    async def test_solicitudes_simultaneas_comparten_un_calculo(self, store):
+        src = FakeSource()
+        a, b, c = await asyncio.gather(*(cs.get_course_summary(src, 7) for _ in range(3)))
+        assert src.calls["content"] == 1
+        assert a["orgUnitId"] == b["orgUnitId"] == c["orgUnitId"] == 7
+        assert cs._INFLIGHT == {}
+
+    async def test_stored_summaries_en_una_lectura(self, store):
+        store.rows[1] = ({"orgUnitId": 1}, cs._utcnow())
+        store.rows[2] = ({"orgUnitId": 2}, cs._utcnow() - timedelta(seconds=cs.SUMMARY_DB_TTL_S + 1))
+        out = await cs.stored_summaries([1, 2, 3])
+        assert list(out) == ["1", "2", "3"]
+        assert out["1"]["fromCache"] is True and "stale" not in out["1"]
+        assert out["2"]["stale"] is True
+        assert out["3"] == {"orgUnitId": 3, "pending": True}
+        assert store.loads == 1
+
+
 # ── Lote ─────────────────────────────────────────────────────────────────────
 class TestBatch:
     async def test_salta_cursos_no_autorizados(self):

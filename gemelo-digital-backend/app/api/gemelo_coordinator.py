@@ -6,11 +6,15 @@ Se monta bajo el router principal de gemelo (prefix /gemelo).
 - GET  /gemelo/coordinator/courses?semesterId=  cursos de un semestre real
   (estructura organizacional de Brightspace), limitados a los cursos donde el
   usuario es profesor/coordinador; el superadmin ve todos los del semestre.
+- GET  /gemelo/coordinator/overview?semesterId=  cursos del semestre + último
+  estado guardado de cada uno (página principal; sin llamadas de resumen).
 - POST /gemelo/coordinator/summary/batch  {orgUnitIds: [int]} (máx. 60)
   Reemplaza las N llamadas a /overview que hacía el navegador. Los cursos
   que el usuario no puede ver devuelven {"error": "forbidden"}.
 """
-from typing import Any, Dict, List
+import copy
+import time
+from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -22,6 +26,7 @@ from app.services.coordinator_summary import (
     BrightspaceSummarySource,
     build_summaries_batch,
     get_course_summary,
+    stored_summaries,
 )
 from app.api.deps import _auth_headers, _get_whoami_id, _require_token_from_request
 from app.services.brightspace.enrollments import (
@@ -44,8 +49,10 @@ router = APIRouter()
 
 class CoordinatorBatchIn(BaseModel):
     orgUnitIds: List[int]
-    # True = ignorar la caché de 10 min y recalcular (botón "Actualizar todo").
+    # True = ignorar la caché (memoria y Postgres) y recalcular ("Actualizar todo").
     refresh: bool = False
+    # True = solo el estado guardado, sin consultar Brightspace.
+    cachedOnly: bool = False
 
 
 def _source_for(request: Request, svc: GemeloService) -> BrightspaceSummarySource:
@@ -77,53 +84,108 @@ def _own_staff_roles(enrollments: List[Dict[str, Any]]) -> Dict[str, str]:
     return out
 
 
+#|---------- Cursos del semestre (con caché por usuario) ----------|
+COURSES_TTL_S = 900.0   # la lista de cursos de un semestre cambia poco
+_COURSES_CACHE_MAX = 300
+_COURSES_CACHE: Dict[Tuple[str, int], Tuple[float, Dict[str, Any]]] = {}
+
+
+def clear_courses_cache() -> None:
+    _COURSES_CACHE.clear()
+
+
+async def _semester_courses_for(request: Request, semesterId: int, *, refresh: bool = False) -> Dict[str, Any]:
+    """Cursos de un semestre según la estructura de Brightspace (los nombres
+    de los cursos actuales no traen el código del período). Un coordinador o
+    profesor solo recibe los cursos donde tiene una matrícula de staff; el
+    superadmin recibe todos los del semestre. Se cachea 15 min por usuario."""
+    token, err = _require_token_from_request(request)
+    if err:
+        raise HTTPException(status_code=401, detail="No autenticado. Inicia sesión en /auth/brightspace/login")
+    headers = _auth_headers(token)
+    sess = _session_from_request(request) or {}
+    is_super = _is_super_admin_session(sess)
+    uid = str(sess.get("user_id") or "")
+    if not uid and not is_super:
+        uid2, _ = await _get_whoami_id(headers)
+        uid = str(uid2 or "")
+    cache_key = ("super" if is_super else uid, int(semesterId))
+    now_m = time.monotonic()
+    hit = _COURSES_CACHE.get(cache_key) if cache_key[0] else None
+    if hit and not refresh and (now_m - hit[0]) < COURSES_TTL_S:
+        return copy.deepcopy(hit[1])
+
+    semesters: List[Dict[str, Any]] = []
+    await _collect_semesters(headers, semesters)
+    sem = next(
+        (s for s in semesters if str(s.get("Identifier") or s.get("Id") or "") == str(semesterId)),
+        None,
+    )
+    if sem is None:
+        raise HTTPException(status_code=404, detail="Semestre no encontrado")
+    offerings = await fetch_semester_course_offerings(headers, sem)
+
+    if is_super:
+        items = [{**o, "roleName": "Super Administrator"} for o in offerings]
+    else:
+        auth_user_id, err_uid = await _get_whoami_id(headers)
+        _, _, merged = await merged_own_enrollments(headers, auth_user_id, err_uid, limit=5000)
+        staff = _own_staff_roles(merged)
+        items = [{**o, "roleName": staff[str(o["id"])]} for o in offerings if str(o["id"]) in staff]
+
+    items.sort(key=lambda c: str(c.get("name") or "").lower())
+    result = {
+        "semester": {
+            "id": semesterId,
+            "code": str(sem.get("Code") or ""),
+            "name": str(sem.get("Name") or ""),
+        },
+        "count": len(items),
+        "items": items,
+    }
+    if cache_key[0]:
+        if len(_COURSES_CACHE) >= _COURSES_CACHE_MAX:
+            _COURSES_CACHE.clear()
+        _COURSES_CACHE[cache_key] = (now_m, copy.deepcopy(result))
+    return result
+
+
 @router.get("/coordinator/courses")
 @limiter.limit("30/minute")
 async def coordinator_semester_courses(
     request: Request,
     semesterId: int = Query(..., description="Id de la unidad organizativa del semestre"),
+    refresh: bool = Query(False, description="Ignora la caché de 15 minutos."),
 ):
-    """Cursos de un semestre según la estructura de Brightspace (los nombres
-    de los cursos actuales no traen el código del período). Un coordinador o
-    profesor solo recibe los cursos donde tiene una matrícula de staff; el
-    superadmin recibe todos los del semestre."""
-    token, err = _require_token_from_request(request)
-    if err:
-        raise HTTPException(status_code=401, detail="No autenticado. Inicia sesión en /auth/brightspace/login")
-    headers = _auth_headers(token)
+    """Cursos del semestre donde el usuario es staff (todos si es superadmin)."""
     try:
-        semesters: List[Dict[str, Any]] = []
-        await _collect_semesters(headers, semesters)
-        sem = next(
-            (s for s in semesters if str(s.get("Identifier") or s.get("Id") or "") == str(semesterId)),
-            None,
-        )
-        if sem is None:
-            raise HTTPException(status_code=404, detail="Semestre no encontrado")
-        offerings = await fetch_semester_course_offerings(headers, sem)
-
-        if _is_super_admin_session(_session_from_request(request) or {}):
-            items = [{**o, "roleName": "Super Administrator"} for o in offerings]
-        else:
-            auth_user_id, err_uid = await _get_whoami_id(headers)
-            _, _, merged = await merged_own_enrollments(headers, auth_user_id, err_uid, limit=5000)
-            staff = _own_staff_roles(merged)
-            items = [{**o, "roleName": staff[str(o["id"])]} for o in offerings if str(o["id"]) in staff]
-
-        items.sort(key=lambda c: str(c.get("name") or "").lower())
-        return {
-            "semester": {
-                "id": semesterId,
-                "code": str(sem.get("Code") or ""),
-                "name": str(sem.get("Name") or ""),
-            },
-            "count": len(items),
-            "items": items,
-        }
+        return await _semester_courses_for(request, semesterId, refresh=refresh)
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
         _http500(e, "coordinator_semester_courses", semesterId=semesterId)
+
+
+@router.get("/coordinator/overview")
+@limiter.limit("30/minute")
+async def coordinator_overview(
+    request: Request,
+    semesterId: int = Query(..., description="Id de la unidad organizativa del semestre"),
+    refresh: bool = Query(False, description="Recarga la lista de cursos del semestre."),
+):
+    """Global del semestre para la página principal: cursos del usuario y el
+    último estado GUARDADO de cada uno (no consulta resúmenes en Brightspace).
+    Los cursos sin resumen guardado vienen como {"pending": true}; el
+    navegador los calcula aparte con /coordinator/summary/batch."""
+    try:
+        data = await _semester_courses_for(request, semesterId, refresh=refresh)
+        ids = [int(c["id"]) for c in data["items"] if str(c.get("id") or "").isdigit()]
+        data["summaries"] = await stored_summaries(ids)
+        return data
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _http500(e, "coordinator_overview", semesterId=semesterId)
 
 
 @router.get("/coordinator/course/{orgUnitId}/summary")
@@ -168,7 +230,7 @@ async def coordinator_summary_batch(
         return bool(access.get("isInstructor"))
 
     async def _summarize(ou: int) -> Dict[str, Any]:
-        return await get_course_summary(src, ou, refresh=body.refresh)
+        return await get_course_summary(src, ou, refresh=body.refresh, cached_only=body.cachedOnly)
 
     try:
         return await build_summaries_batch(ids, authorize=_authorize, summarize=_summarize)

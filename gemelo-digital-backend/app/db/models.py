@@ -263,3 +263,17 @@ class StudentCourseMetricSnapshot(Base):
 
     risk_level: Mapped[str | None] = mapped_column(String(50), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CoordinatorCourseSummary(Base):
+    """Último resumen de actividad docente de un curso (vista de coordinador).
+
+    Persistir el estado evita recalcularlo contra Brightspace en cada visita
+    (cada resumen hace decenas de llamadas) y permite mostrar el global de
+    cursos/semestres en la página principal sin esperar."""
+    __tablename__ = "coordinator_course_summaries"
+
+    org_unit_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    summary: Mapped[str] = mapped_column(Text)  # JSON del resumen completo
+    generated_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -12,8 +12,10 @@ Diseño:
     sección devuelve ``{"error": "<mensaje>"}`` y el resto del resumen sigue.
   - Las lecturas compartidas entre secciones (classlist, carpetas de dropbox)
     se hacen UNA vez por resumen (``_Shared``).
-  - Caché en memoria de 10 minutos por orgUnitId (solo resúmenes sin errores,
-    para no fijar un fallo transitorio ni la falta de permisos de un usuario).
+  - Caché en memoria de 10 minutos y en Postgres (12 h) por orgUnitId (solo
+    resúmenes sin errores, para no fijar un fallo transitorio ni la falta de
+    permisos de un usuario). Los cálculos simultáneos del mismo curso se
+    comparten.
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ logger = logging.getLogger("uvicorn.error")
 
 #|---------- Parámetros ----------|
 SUMMARY_TTL_S = 600.0            # caché de 10 minutos por curso
+SUMMARY_DB_TTL_S = 12 * 3600.0   # resumen guardado en Postgres: se reutiliza 12 h
 SUMMARY_CACHE_MAX = 500
 CORTE_PUBLISHED_PCT = 90.0       # ≥ 90% de estudiantes con nota → publicado
 CORTE_PERIODS = (1, 2, 3)
@@ -608,11 +611,57 @@ def summary_has_errors(summary: Dict[str, Any]) -> bool:
 
 
 #|---------- Caché por curso ----------|
+# Dos niveles: memoria (10 min, por proceso) y Postgres (último resumen sin
+# errores de cada curso; se reutiliza durante SUMMARY_DB_TTL_S y sobrevive a
+# reinicios/despliegues). Además, las solicitudes simultáneas del mismo curso
+# comparten un único cálculo (_INFLIGHT) para no duplicar llamadas.
 _SUMMARY_CACHE: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+_INFLIGHT: Dict[int, "asyncio.Future[Dict[str, Any]]"] = {}
 
 
 def clear_summary_cache() -> None:
     _SUMMARY_CACHE.clear()
+    _INFLIGHT.clear()
+
+
+async def _store_load_many(ou_ids: List[int]) -> Dict[int, Tuple[Dict[str, Any], datetime]]:
+    from app.services import coordinator_summary_store as store
+    return await asyncio.to_thread(store.load_many, ou_ids)
+
+
+async def _store_save(ou: int, summary: Dict[str, Any], generated_at: datetime) -> None:
+    from app.services import coordinator_summary_store as store
+    await asyncio.to_thread(store.save, ou, summary, generated_at)
+
+
+def _remember(key: int, summary: Dict[str, Any], now_m: float) -> None:
+    if len(_SUMMARY_CACHE) >= SUMMARY_CACHE_MAX:
+        expired = [k for k, v in _SUMMARY_CACHE.items() if (now_m - v[0]) >= SUMMARY_TTL_S]
+        for k in expired:
+            _SUMMARY_CACHE.pop(k, None)
+        if len(_SUMMARY_CACHE) >= SUMMARY_CACHE_MAX:
+            _SUMMARY_CACHE.clear()
+    _SUMMARY_CACHE[key] = (now_m, copy.deepcopy(summary))
+
+
+def _cached_copy(summary: Dict[str, Any], source: str, *, stale: bool = False) -> Dict[str, Any]:
+    out = copy.deepcopy(summary)
+    out["fromCache"] = True
+    out["cacheSource"] = source
+    if stale:
+        out["stale"] = True
+    return out
+
+
+async def _compute_and_store(src, key: int, now_m: float) -> Dict[str, Any]:
+    summary = await build_course_summary(src, key)
+    if not summary_has_errors(summary):
+        _remember(key, summary, now_m)
+        try:
+            await _store_save(key, summary, _utcnow())
+        except Exception as e:  # noqa: BLE001 — la BD es un acelerador, no un requisito
+            logger.warning("coordinator summary ou=%s: no se pudo guardar (%s)", key, e)
+    return summary
 
 
 async def get_course_summary(
@@ -620,30 +669,84 @@ async def get_course_summary(
     ou: int,
     *,
     refresh: bool = False,
+    cached_only: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> Dict[str, Any]:
-    """Resumen con caché de 10 minutos por orgUnitId. Solo se cachean
-    resúmenes sin errores de sección. La autorización se valida ANTES de
-    llamar a esta función (el contenido no depende del usuario)."""
+    """Resumen de un curso, reutilizando el estado guardado cuando se puede.
+
+    - refresh: ignora memoria y Postgres y recalcula (botón "Actualizar").
+    - cached_only: nunca consulta Brightspace; devuelve lo guardado (aunque
+      sea más viejo que SUMMARY_DB_TTL_S, marcado ``stale``) o
+      ``{"pending": True}`` si el curso aún no tiene resumen.
+
+    Solo se guardan resúmenes sin errores de sección. La autorización se
+    valida ANTES de llamar a esta función (el contenido no depende del usuario)."""
     now_m = clock()
     key = int(ou)
-    hit = _SUMMARY_CACHE.get(key)
-    if hit and not refresh and (now_m - hit[0]) < SUMMARY_TTL_S:
-        out = copy.deepcopy(hit[1])
-        out["fromCache"] = True
-        return out
 
-    summary = await build_course_summary(src, key)
-    if not summary_has_errors(summary):
-        if len(_SUMMARY_CACHE) >= SUMMARY_CACHE_MAX:
-            expired = [k for k, v in _SUMMARY_CACHE.items() if (now_m - v[0]) >= SUMMARY_TTL_S]
-            for k in expired:
-                _SUMMARY_CACHE.pop(k, None)
-            if len(_SUMMARY_CACHE) >= SUMMARY_CACHE_MAX:
-                _SUMMARY_CACHE.clear()
-        _SUMMARY_CACHE[key] = (now_m, copy.deepcopy(summary))
+    if not refresh:
+        hit = _SUMMARY_CACHE.get(key)
+        if hit and (now_m - hit[0]) < SUMMARY_TTL_S:
+            return _cached_copy(hit[1], "memory")
+        try:
+            stored = (await _store_load_many([key])).get(key)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("coordinator summary ou=%s: lectura guardada fallo (%s)", key, e)
+            stored = None
+        if stored:
+            summary, generated_at = stored
+            age_s = (_utcnow() - generated_at).total_seconds()
+            if age_s < SUMMARY_DB_TTL_S:
+                _remember(key, summary, now_m)
+                return _cached_copy(summary, "db")
+            if cached_only:
+                return _cached_copy(summary, "db", stale=True)
+        if cached_only:
+            return {"orgUnitId": key, "pending": True}
+
+    fut = _INFLIGHT.get(key)
+    if fut is None:
+        fut = asyncio.ensure_future(_compute_and_store(src, key, now_m))
+        _INFLIGHT[key] = fut
+
+        def _done(f, k=key):
+            if _INFLIGHT.get(k) is f:
+                _INFLIGHT.pop(k, None)
+
+        fut.add_done_callback(_done)
+    summary = copy.deepcopy(await asyncio.shield(fut))
     summary["fromCache"] = False
     return summary
+
+
+async def stored_summaries(ou_ids: Iterable[int]) -> Dict[str, Dict[str, Any]]:
+    """Estado guardado de varios cursos en UNA lectura (sin Brightspace):
+    {id: resumen marcado fromCache/stale} o {id: {"pending": True}}."""
+    ids = list(dict.fromkeys(int(x) for x in ou_ids))
+    now_m = time.monotonic()
+    out: Dict[str, Dict[str, Any]] = {}
+    missing: List[int] = []
+    for ou in ids:
+        hit = _SUMMARY_CACHE.get(ou)
+        if hit and (now_m - hit[0]) < SUMMARY_TTL_S:
+            out[str(ou)] = _cached_copy(hit[1], "memory")
+        else:
+            missing.append(ou)
+    stored: Dict[int, Tuple[Dict[str, Any], datetime]] = {}
+    if missing:
+        try:
+            stored = await _store_load_many(missing)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("coordinator stored_summaries: lectura fallo (%s)", e)
+    now = _utcnow()
+    for ou in missing:
+        if ou in stored:
+            summary, generated_at = stored[ou]
+            stale = (now - generated_at).total_seconds() >= SUMMARY_DB_TTL_S
+            out[str(ou)] = _cached_copy(summary, "db", stale=stale)
+        else:
+            out[str(ou)] = {"orgUnitId": ou, "pending": True}
+    return {str(ou): out[str(ou)] for ou in ids}
 
 
 #|---------- Lote ----------|

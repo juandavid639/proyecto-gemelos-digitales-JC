@@ -72,3 +72,34 @@ def test_semestre_inexistente_es_404(client, monkeypatch):
     monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "777"})
     r = client.get("/coordinator/courses?semesterId=1")
     assert r.status_code == 404
+
+
+def test_lista_de_cursos_se_cachea_por_usuario(client, monkeypatch):
+    calls = []
+    orig = gc.fetch_semester_course_offerings
+
+    async def counting(headers, sem):
+        calls.append(sem["Code"])
+        return await orig(headers, sem)
+
+    monkeypatch.setattr(gc, "fetch_semester_course_offerings", counting)
+    monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "777"})
+    client.get("/coordinator/courses?semesterId=45558")
+    client.get("/coordinator/courses?semesterId=45558")
+    assert len(calls) == 1
+    client.get("/coordinator/courses?semesterId=45558&refresh=true")
+    assert len(calls) == 2
+
+
+def test_overview_devuelve_cursos_y_estado_guardado(client, monkeypatch):
+    monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "777"})
+
+    async def fake_stored(ids):
+        return {str(i): {"orgUnitId": i, "pending": True} for i in ids}
+
+    monkeypatch.setattr(gc, "stored_summaries", fake_stored)
+    r = client.get("/coordinator/overview?semesterId=45558")
+    assert r.status_code == 200
+    body = r.json()
+    assert [c["id"] for c in body["items"]] == ["29120"]
+    assert body["summaries"] == {"29120": {"orgUnitId": 29120, "pending": True}}

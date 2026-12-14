@@ -15,6 +15,7 @@ import { pickDefaultSemester } from "./coordinator/coordinatorUtils";
 import { fetchSemesterCourses } from "./coordinator/useCoordinatorData";
 
 const StudentOverviewPanel = lazy(() => import("./StudentOverviewPanel"));
+const GlobalOverviewPanel = lazy(() => import("./home/GlobalOverviewPanel"));
 
 // ────────────────────────────────────────────────────────────────
 // Reloj en vivo AISLADO. Antes el estado del reloj vivía dentro de
@@ -601,6 +602,20 @@ export default function RoleHome() {
             </div>
           )}
         </div>
+        )}
+
+        {/* ── Global de cursos/semestre (profesor, coordinador o superadmin) ── */}
+        {(isInstructor || isSuperAdmin) && semesters.length > 0 && (
+          <div style={{ marginBottom: 24 }}>
+            <Suspense fallback={null}>
+              <GlobalOverviewPanel
+                semesters={semesters}
+                userKey={String(authUser?.user_id || "")}
+                isSuperAdmin={isSuperAdmin}
+                onSelectCourse={(id) => handleSelectCourse(id, "instructor")}
+              />
+            </Suspense>
+          </div>
         )}
 
         {/* ── Search bar ── */}

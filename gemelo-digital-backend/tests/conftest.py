@@ -12,3 +12,25 @@ def _sin_postgres_para_sesiones(request, monkeypatch):
     from app.services import session_store_db
     monkeypatch.setattr(session_store_db, "_submit", lambda *a, **k: None)
     monkeypatch.setattr(session_store_db, "fetch", lambda sid, **kw: None)
+
+
+@pytest.fixture(autouse=True)
+def _sin_postgres_para_resumenes(monkeypatch):
+    """El resumen del coordinador nunca lee ni escribe la tabla real
+    coordinator_course_summaries en los tests; las cachés empiezan vacías."""
+    from app.services import coordinator_summary as cs
+    from app.api import gemelo_coordinator as gc
+
+    async def _vacio(ids):
+        return {}
+
+    async def _noop(*a, **k):
+        return None
+
+    monkeypatch.setattr(cs, "_store_load_many", _vacio)
+    monkeypatch.setattr(cs, "_store_save", _noop)
+    cs.clear_summary_cache()
+    gc.clear_courses_cache()
+    yield
+    cs.clear_summary_cache()
+    gc.clear_courses_cache()
