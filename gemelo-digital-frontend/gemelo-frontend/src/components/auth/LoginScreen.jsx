@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { injectStyles } from "../../styles/global";
 import { apiUrl, setSessionId } from "../../utils/api";
+import { APP_VERSION } from "../../version";
 
 /**
  * LoginScreen — flujo OAuth via popup window.
@@ -212,7 +213,7 @@ export default function LoginScreen({ orgUnitId }) {
           <div style={{ textAlign: "left" }}>
             <div style={{ fontSize: 16, fontWeight: 900, color: "var(--text)", letterSpacing: "-0.02em" }}>Visor de desempeño estudiantil</div>
             <div style={{ fontSize: 11, fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-              2026.8.7
+              {APP_VERSION}
             </div>
           </div>
         </div>

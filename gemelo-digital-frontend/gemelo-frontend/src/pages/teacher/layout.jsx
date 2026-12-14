@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useI18n } from "../../context/useI18n";
 import { useAuth } from "../../context/useAuth";
+import { APP_VERSION } from "../../version";
 export function AppSidebar({ activeTab, setActiveTab, currentCourseName, mobileOpen, collapsed, onClose }) {
   const { t } = useI18n();
   const NAV = [
@@ -78,7 +79,7 @@ export function AppSidebar({ activeTab, setActiveTab, currentCourseName, mobileO
           )}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 2px" }}>
             <span style={{ fontSize: 9, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>Visor de desempeño estudiantil</span>
-            <span style={{ fontSize: 9, fontWeight: 700, color: "var(--muted)", background: "var(--bg)", padding: "2px 7px", borderRadius: 99, border: "1px solid var(--border)" }}>2026.8.7</span>
+            <span style={{ fontSize: 9, fontWeight: 700, color: "var(--muted)", background: "var(--bg)", padding: "2px 7px", borderRadius: 99, border: "1px solid var(--border)" }}>{APP_VERSION}</span>
           </div>
         </div>
       </aside>

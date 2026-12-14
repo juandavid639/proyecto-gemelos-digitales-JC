@@ -4,6 +4,7 @@
  */
 import { COLORS } from "./colors";
 import { computeRiskFromPct } from "./helpers";
+import { APP_VERSION } from "../version";
 
 /**
  * Map a percentage to a status color (critical/watch/ok/pending).
@@ -273,7 +274,7 @@ export function exportCourseReport(studentRows, courseInfo, overview) {
   </table>
 
   <div class="footer">
-    CESA · Visor de desempeño estudiantil 2026.8.7 · Reporte generado automáticamente
+    CESA · Visor de desempeño estudiantil ${APP_VERSION} · Reporte generado automáticamente
   </div>
 
   <script>

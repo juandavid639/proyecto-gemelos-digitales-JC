@@ -13,6 +13,7 @@ import { isStudentRole } from "../utils/roles";
 import CesaLoader from "../components/ui/CesaLoader";
 import { pickDefaultSemester } from "./coordinator/coordinatorUtils";
 import { fetchSemesterCourses } from "./coordinator/useCoordinatorData";
+import { APP_VERSION } from "../version";
 
 const StudentOverviewPanel = lazy(() => import("./StudentOverviewPanel"));
 const GlobalOverviewPanel = lazy(() => import("./home/GlobalOverviewPanel"));
@@ -1324,7 +1325,7 @@ export default function RoleHome() {
         {/* Footer */}
         <div style={{ textAlign: "center", padding: "32px 0 8px", fontSize: 11, color: "var(--muted)" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Sparkles size={12} strokeWidth={2} /> CESA · Visor de desempeño estudiantil 2026.8.7
+            <Sparkles size={12} strokeWidth={2} /> CESA · Visor de desempeño estudiantil {APP_VERSION}
           </div>
         </div>
       </main>

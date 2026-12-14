@@ -9,6 +9,8 @@ import { COLORS, colorForPct } from "../../utils/colors";
 import { isStudentRole } from "../../utils/roles";
 import { StatusBadge, CircularRing, Card, Stat, InfoTooltip } from "./primitives";
 import useDialogA11y from "../../hooks/useDialogA11y";
+import { APP_VERSION } from "../../version";
+
 export function LoginScreen({ orgUnitId }) {
   const loginUrl = apiUrl(
     orgUnitId && orgUnitId > 0
@@ -41,7 +43,7 @@ export function LoginScreen({ orgUnitId }) {
               Visor de desempeño estudiantil
             </div>
             <div style={{ fontSize: 11, fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-              Vista Docente · 2026.8.7
+              Vista Docente · {APP_VERSION}
             </div>
           </div>
         </div>

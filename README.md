@@ -4,7 +4,17 @@ Plataforma de analítica académica para CESA (Colegio de Estudios Superiores de
 
 - **Producción:** https://gemelo.cesa.edu.co
 - **Backend prod:** https://ge-9d9d0220a8704eeabada1b951f3f2d37.ecs.us-east-1.on.aws
-- **Versión actual:** `2026.7.10`
+- **Versión actual:** `2026.12.14`
+
+---
+
+## Novedades — 2026.12.14 (Coordinación, resumen global e IA)
+
+- **Asistente IA del curso con la API de Claude** (`claude-sonnet-5-5`, configurable con `ASSISTANT_MODEL`): el chat "Asistente IA Académica" del tablero docente responde en streaming preguntas libres sobre el curso. El backend (`POST /gemelo/course/{orgUnitId}/assistant`, solo profesor del curso o administrador) arma el contexto con lo ya guardado —resumen del curso, actividad docente y métricas por estudiante— y lo reutiliza con la caché de prompts, así que desde la segunda pregunta cuesta ~USD 0,01. Si la IA no está disponible, el chat vuelve a las respuestas por reglas. Requiere `ANTHROPIC_API_KEY`.
+- **Resumen global en la página principal**: panel "Resumen global de mis cursos" para profesores, coordinadores y superadmin, con KPIs del período (desempeño, riesgo, cortes publicados, entregas sin calificar), cursos que piden atención y botón "Actualizar datos".
+- **Estado de los cursos guardado en Postgres** (tabla `coordinator_course_summaries`, migración `e5f6a7b8c9d0`): el resumen de actividad docente de cada curso se reutiliza 12 h, los cálculos simultáneos del mismo curso se comparten y la lista de cursos del semestre se cachea 15 min por usuario. Nuevo `GET /gemelo/coordinator/overview`.
+- **Panel de coordinación renovado**: pestañas Cursos, Profesores y Riesgo, panel lateral por curso, filtros y consulta guardada.
+- La versión visible de la app ahora sale de un único lugar (`package.json` → `src/version.js`).
 
 ---
 

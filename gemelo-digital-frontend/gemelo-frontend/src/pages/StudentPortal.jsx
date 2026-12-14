@@ -31,6 +31,7 @@ import { isStudentRole } from "../utils/roles";
 import { injectStyles } from "../styles/global";
 import useMediaQuery from "../hooks/useMediaQuery";
 import DueDateCalendar from "../components/dashboard/DueDateCalendar";
+import { APP_VERSION } from "../version";
 
 /* ── Helpers ── */
 
@@ -1233,7 +1234,7 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
 
         {/* Footer */}
         <div style={{ textAlign: "center", padding: "20px 0 40px", fontSize: 11, color: "var(--muted)" }}>
-          CESA · Visor de desempeño estudiantil 2026.8.7 · Portal Estudiante
+          CESA · Visor de desempeño estudiantil {APP_VERSION} · Portal Estudiante
         </div>
       </main>
 
