@@ -1,14 +1,33 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { computeRiskFromPct, fmtPct } from "../../utils/helpers";
 import { elSpeak, elStop } from "../../utils/speech";
+import { apiGet } from "../../utils/api";
+import { fmtRelative } from "../../pages/coordinator/coordinatorUtils";
+import AiMarkdown from "../ai/AiMarkdown";
 
 /**
- * AINarrativeSummary: generates a natural-language weekly summary of the
- * course state. Pure client-side heuristic generation — no external AI call.
- * Can optionally be read aloud using the existing TTS utility.
+ * AINarrativeSummary: resumen semanal del curso. Con `orgUnitId` lo pide al
+ * backend, que lo redacta con la IA una vez al día (GET /ai-summary). Mientras
+ * carga, o si la IA no está disponible, muestra el resumen por reglas
+ * calculado en el navegador. Se puede escuchar con el TTS existente.
  */
 // Nota: el padre también pasa `overview`, pero el resumen ya no lo usa.
-function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard = null, contentKpis = null }) {
+function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = null, raDashboard = null, contentKpis = null }) {
+  // Resumen de la IA: {status: "idle"|"loading"|"ok"|"error", content, generatedAt}
+  const [ai, setAi] = useState({ status: "idle" });
+  const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => {
+    if (!orgUnitId) return undefined;
+    let alive = true;
+    apiGet(`/gemelo/course/${orgUnitId}/ai-summary${reloadKey ? "?refresh=true" : ""}`)
+      .then((d) => { if (alive) setAi({ ou: orgUnitId, status: d?.content ? "ok" : "error", content: d?.content, generatedAt: d?.generatedAt }); })
+      .catch(() => { if (alive) setAi({ ou: orgUnitId, status: "error" }); });
+    return () => { alive = false; };
+  }, [orgUnitId, reloadKey]);
+  // Lo que llegó para otro curso (o antes de regenerar) se trata como "cargando".
+  const current = ai.ou === orgUnitId ? ai : { status: "idle" };
+  const aiLoading = Boolean(orgUnitId) && current.status === "idle";
+  const regenerate = () => { setAi({ status: "idle" }); setReloadKey((k) => k + 1); };
   // Estado de la lectura por voz: "idle" (sin sonar) | "loading" (pidiendo el
   // audio al backend) | "playing" (sonando). Permite deshabilitar el boton
   // mientras carga y mostrar "Detener" mientras suena.
@@ -95,10 +114,11 @@ function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard =
     // Si esta cargando, ignoramos (el boton ademas queda deshabilitado): asi un
     // doble clic no dispara dos audios.
     if (voiceStatus === "loading") return;
-    if (!narrative) return;
+    const source = current.status === "ok" ? current.content : narrative;
+    if (!source) return;
 
     // Strip markdown for TTS
-    const clean = narrative.replace(/\*\*/g, "").replace(/\n+/g, " ");
+    const clean = source.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/\n+/g, " ");
     setVoiceStatus("loading");
     elSpeak(
       clean,
@@ -107,7 +127,7 @@ function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard =
     );
   };
 
-  if (!narrative) {
+  if (!narrative && current.status !== "ok") {
     return (
       <div style={{ padding: "20px", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
         Sin datos suficientes para generar un resumen.
@@ -116,7 +136,7 @@ function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard =
   }
 
   // Render narrative with **bold** → <strong>
-  const rendered = narrative.split(/(\*\*[^*]+\*\*)/g).map((seg, i) => {
+  const rendered = (narrative || "").split(/(\*\*[^*]+\*\*)/g).map((seg, i) => {
     if (seg.startsWith("**") && seg.endsWith("**")) {
       return <strong key={i} style={{ color: "var(--brand)" }}>{seg.slice(2, -2)}</strong>;
     }
@@ -125,9 +145,20 @@ function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard =
 
   return (
     <div>
-      <div style={{ fontSize: 13, lineHeight: 1.7, color: "var(--text)", marginBottom: 14 }}>
-        {rendered}
-      </div>
+      {current.status === "ok" ? (
+        <AiMarkdown text={current.content} style={{ lineHeight: 1.7, marginBottom: 8 }} />
+      ) : (
+        <div style={{ fontSize: 13, lineHeight: 1.7, color: "var(--text)", marginBottom: 14 }}>
+          {rendered}
+        </div>
+      )}
+      {orgUnitId && (
+        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 10 }} aria-live="polite">
+          {aiLoading && "✨ Generando el resumen con IA…"}
+          {current.status === "ok" && `✨ Redactado con IA ${fmtRelative(current.generatedAt)}`}
+          {current.status === "error" && "Resumen calculado automáticamente (la IA no está disponible)."}
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
         <button
           className="btn"
@@ -149,10 +180,20 @@ function AINarrativeSummary({ studentRows = [], courseInfo = null, raDashboard =
             : voiceStatus === "loading" ? "⏳ Cargando…"
             : "🔊 Escuchar"}
         </button>
+        {orgUnitId && !aiLoading && (
+          <button
+            className="btn"
+            onClick={regenerate}
+            aria-label="Regenerar el resumen con IA"
+            style={{ fontSize: 11, padding: "6px 12px" }}
+          >
+            ↻ Regenerar
+          </button>
+        )}
         <button
           className="btn"
           onClick={() => {
-            const clean = narrative.replace(/\*\*/g, "");
+            const clean = (current.status === "ok" ? current.content : narrative).replace(/\*\*/g, "");
             navigator.clipboard?.writeText(clean);
             alert("Resumen copiado al portapapeles");
           }}

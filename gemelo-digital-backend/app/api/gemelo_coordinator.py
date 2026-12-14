@@ -236,3 +236,43 @@ async def coordinator_summary_batch(
         return await build_summaries_batch(ids, authorize=_authorize, summarize=_summarize)
     except Exception as e:
         _http500(e, "coordinator_summary_batch", count=len(ids))
+
+
+#|---------- Informe IA del semestre ----------|
+class CoordinatorReportIn(BaseModel):
+    semesterId: int
+    refresh: bool = False
+
+
+@router.post("/coordinator/report")
+@limiter.limit("6/minute")
+async def coordinator_ai_report(request: Request, body: CoordinatorReportIn):
+    """Informe del semestre redactado por la IA con el estado GUARDADO de los
+    cursos del usuario (qué profesores necesitan apoyo y por qué). Se guarda
+    6 h por usuario y semestre; `refresh` lo regenera."""
+    from app.config import settings
+    from app.services import ai_reports
+    from app.services.course_assistant import error_message
+
+    if not settings.anthropic_api_key:
+        raise HTTPException(status_code=503, detail="La IA no está configurada (falta ANTHROPIC_API_KEY).")
+    try:
+        data = await _semester_courses_for(request, body.semesterId)
+        ids = [int(c["id"]) for c in data["items"] if str(c.get("id") or "").isdigit()]
+        summaries = await stored_summaries(ids)
+        sess = _session_from_request(request) or {}
+        user_key = "super" if _is_super_admin_session(sess) else str(sess.get("user_id") or "")
+        report = await ai_reports.semester_report(
+            dict(data["semester"]), data["items"], summaries,
+            scope_key=f"{body.semesterId}:{user_key}", refresh=body.refresh, user_id=str(sess.get("user_id") or ""),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=error_message(e))
+    if report.get("error") == "sin_datos":
+        raise HTTPException(
+            status_code=409,
+            detail="Aún no hay datos guardados de los cursos de este período. Calcúlalos primero en el panel.",
+        )
+    return report

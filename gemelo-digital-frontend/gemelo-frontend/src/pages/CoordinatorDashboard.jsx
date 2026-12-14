@@ -10,6 +10,7 @@ import CoursesTab from "./coordinator/CoursesTab";
 import RiskTab from "./coordinator/RiskTab";
 import CourseDrawer from "./coordinator/CourseDrawer";
 import SavedQueryBanner from "./coordinator/SavedQueryBanner";
+import AiReportPanel from "./coordinator/AiReportPanel";
 import { KpiCard, LoadProgress, TabBar } from "./coordinator/parts";
 import {
   fetchSemesterCourses, useCoordinatorCatalog, useCoordinatorSemesters, useCoordinatorSummaries,
@@ -412,6 +413,12 @@ export default function CoordinatorDashboard({ onClose }) {
                 tone={kpis.atRiskUnique > 0 ? "critical" : undefined}
               />
             </div>
+
+            <AiReportPanel
+              key={activeQuery?.semester || "none"}
+              semesterId={activeQuery?.semester}
+              semesterLabel={activeQuery?.semesterLabel}
+            />
 
             <TabBar tabs={tabs} active={tab} onChange={setTab} idPrefix="coord" />
 

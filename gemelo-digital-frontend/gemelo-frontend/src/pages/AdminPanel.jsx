@@ -12,6 +12,7 @@ import { useAuth } from "../context/useAuth";
 import { apiGet } from "../utils/api";
 import { downloadCsv } from "../utils/export";
 import CesaLoader from "../components/ui/CesaLoader";
+import AiAdminTools from "./admin/AiAdminTools";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Panel de Administración — uso de la plataforma
@@ -466,6 +467,8 @@ export default function AdminPanel() {
                 )}
               </section>
             </div>
+
+            <AiAdminTools />
           </>
         )}
       </main>

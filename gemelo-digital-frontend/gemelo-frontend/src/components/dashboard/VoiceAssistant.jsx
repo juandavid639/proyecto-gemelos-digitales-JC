@@ -4,6 +4,7 @@ import { sanitizeHtml } from "../../utils/sanitize";
 import { elSpeak, elStop } from "../../utils/speech";
 import { apiPostStream } from "../../utils/api";
 import { simpleMarkdownToHtml } from "../../utils/markdown";
+import FeedbackButtons from "../ai/FeedbackButtons";
 
 // Generadores impuros a nivel de módulo: solo se invocan desde manejadores de
 // eventos (sendMsg), nunca durante el render. Sacarlos del cuerpo del componente
@@ -22,6 +23,7 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
   const [speed, setSpeed]   = React.useState(1.2);
   const [activeSpeakId, setActiveSpeakId] = React.useState(null);
   const [liveText, setLiveText] = React.useState("");
+  const [statusNote, setStatusNote] = React.useState("");
   const chatRef  = React.useRef(null);
   const recRef   = React.useRef(null);
   const inputRef = React.useRef(null);
@@ -219,10 +221,10 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
   // ── Send message ──
   // Crea o actualiza la burbuja del asistente. `markdown` solo se guarda en
   // respuestas de la IA: es lo que se reenvía como historial de la conversación.
-  function upsertBot(bid, html, markdown) {
+  function upsertBot(bid, html, markdown, extra = {}) {
     setMsgs((prev) => (prev.some((m) => m.id === bid)
-      ? prev.map((m) => (m.id === bid ? { ...m, text: html, markdown } : m))
-      : [...prev, { id: bid, role: "bot", fromVoice: false, text: html, markdown }]));
+      ? prev.map((m) => (m.id === bid ? { ...m, text: html, markdown, ...extra } : m))
+      : [...prev, { id: bid, role: "bot", fromVoice: false, text: html, markdown, ...extra }]));
   }
 
   // Turnos previos para la IA: preguntas del usuario y respuestas de la IA
@@ -262,13 +264,17 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
     abortRef.current = ctrl;
     let markdown = "";
     let failure = null;
+    setStatusNote("");
     try {
       await apiPostStream(`/gemelo/course/${orgUnitId}/assistant`, { question: t, history }, {
         signal: ctrl.signal,
         onEvent: (ev) => {
           if (ev.type === "text") {
             markdown += ev.text;
-            upsertBot(bid, simpleMarkdownToHtml(markdown), markdown);
+            setStatusNote("");
+            upsertBot(bid, simpleMarkdownToHtml(markdown), markdown, { question: t });
+          } else if (ev.type === "status") {
+            setStatusNote(ev.message || "");
           } else if (ev.type === "done" && ev.truncated) {
             markdown += "\n\n*(respuesta recortada)*";
             upsertBot(bid, simpleMarkdownToHtml(markdown), markdown);
@@ -290,6 +296,8 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
       answerLocally(t, bid, failure.message ? `${failure.message} Respuesta básica:` : "");
       return;
     }
+    setStatusNote("");
+    if (markdown) upsertBot(bid, simpleMarkdownToHtml(markdown), markdown, { question: t, complete: true });
     setAiStatus("idle");
     if (voiceOut && markdown) speakText(simpleMarkdownToHtml(markdown), bid);
   }
@@ -326,7 +334,7 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
   const SM = {
     idle:      { icon: "🎓", label: "Listo para instrucciones", sub: "Escribe o usa el micrófono", color: "var(--muted)" },
     listening: { icon: "🎙️", label: "Escuchando…", sub: liveText || "Habla en español", color: "var(--critical)" },
-    thinking:  { icon: "⚙️", label: "Analizando datos…", sub: "Procesando tu consulta", color: "var(--brand)" },
+    thinking:  { icon: "⚙️", label: "Analizando datos…", sub: statusNote || "Procesando tu consulta", color: "var(--brand)" },
     speaking:  { icon: "🔊", label: "Respondiendo en voz…", sub: "Haz clic en ⏹ para detener", color: "var(--ok)" },
   };
   const sm = SM[aiStatus] || SM.idle;
@@ -406,6 +414,15 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
               >
                 {activeSpeakId === m.id ? "⏸ Detener" : "🔊 Escuchar"}
               </button>
+            )}
+            {m.role === "bot" && m.complete && m.markdown && (
+              <div style={{ marginTop: 4 }}>
+                <FeedbackButtons
+                  endpoint={`/gemelo/course/${orgUnitId}/assistant/feedback`}
+                  question={m.question}
+                  answer={m.markdown}
+                />
+              </div>
             )}
           </div>
         ))}

@@ -1039,6 +1039,7 @@ export function DashboardTab({
         <Card title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>🤖 Resumen semanal <InfoTooltip text="Resumen narrativo en lenguaje natural del estado del curso. Se genera automáticamente a partir de los datos actuales. Puedes escucharlo con TTS." /></span>} accent="brand">
           <ErrorBoundary sectionName="Resumen semanal">
             <AINarrativeSummary
+              orgUnitId={orgUnitId}
               studentRows={studentRows}
               overview={overview}
               courseInfo={courseInfo}

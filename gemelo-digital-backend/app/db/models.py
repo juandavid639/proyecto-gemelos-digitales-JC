@@ -277,3 +277,35 @@ class CoordinatorCourseSummary(Base):
     summary: Mapped[str] = mapped_column(Text)  # JSON del resumen completo
     generated_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AssistantFeedback(Base):
+    """Valoración 👍/👎 de una respuesta del asistente IA (para revisar la calidad)."""
+    __tablename__ = "assistant_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(20))            # "course" | "student"
+    org_unit_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    rating: Mapped[int] = mapped_column(Integer)               # 1 | -1
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class AiDocument(Base):
+    """Texto generado por la IA y guardado para no regenerarlo en cada visita:
+    resumen semanal de un curso, informe del semestre, borradores de alertas."""
+    __tablename__ = "ai_documents"
+    __table_args__ = (UniqueConstraint("kind", "scope_key", name="uq_ai_documents_kind_scope"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    scope_key: Mapped[str] = mapped_column(String(120))
+    content: Mapped[str] = mapped_column(Text)
+    meta: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON (uso de tokens, etc.)
+    model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(DateTime, index=True)

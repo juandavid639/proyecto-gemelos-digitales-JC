@@ -32,6 +32,7 @@ import { injectStyles } from "../styles/global";
 import useMediaQuery from "../hooks/useMediaQuery";
 import DueDateCalendar from "../components/dashboard/DueDateCalendar";
 import { APP_VERSION } from "../version";
+import StudentAssistant from "../components/ai/StudentAssistant";
 
 /* ── Helpers ── */
 
@@ -1180,6 +1181,15 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
                   ))}
                 </div>
               </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ── Asistente IA (solo el propio estudiante, no en vistas de suplantación) ── */}
+        {orgUnitId && !userIdOverride && !impersonateOnMount && (
+          <div style={{ marginBottom: 20 }}>
+            <Card title="✨ Pregúntale al asistente" accent="brand">
+              <StudentAssistant orgUnitId={orgUnitId} />
             </Card>
           </div>
         )}

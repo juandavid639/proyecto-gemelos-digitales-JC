@@ -149,6 +149,7 @@ class Settings:
     # ── Asistente IA del curso (API de Claude) ───────────────────────────
     anthropic_api_key: str
     assistant_model: str
+    assistant_pseudonymize: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -216,6 +217,7 @@ class Settings:
             sentry_traces_sample_rate=_env("SENTRY_TRACES_SAMPLE_RATE", "0.1"),
             anthropic_api_key=_env("ANTHROPIC_API_KEY", ""),
             assistant_model=_env("ASSISTANT_MODEL", "claude-sonnet-5-5"),
+            assistant_pseudonymize=_env("ASSISTANT_PSEUDONYMIZE", "1"),
         )
 
     @property
