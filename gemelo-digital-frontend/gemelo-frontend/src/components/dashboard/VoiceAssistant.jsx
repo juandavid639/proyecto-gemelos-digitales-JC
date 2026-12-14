@@ -2,6 +2,8 @@ import React from "react";
 import { fmtPct, fmtGrade10FromPct, computeRiskFromPct } from "../../utils/helpers";
 import { sanitizeHtml } from "../../utils/sanitize";
 import { elSpeak, elStop } from "../../utils/speech";
+import { apiPostStream } from "../../utils/api";
+import { simpleMarkdownToHtml } from "../../utils/markdown";
 
 // Generadores impuros a nivel de módulo: solo se invocan desde manejadores de
 // eventos (sendMsg), nunca durante el render. Sacarlos del cuerpo del componente
@@ -9,10 +11,10 @@ import { elSpeak, elStop } from "../../utils/speech";
 const newMsgId = () => Date.now();
 const thinkingDelayMs = () => 500 + Math.random() * 300;
 
-export default function VoiceAssistant({ studentRows, overview, raDashboard, courseInfo }) {
+export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDashboard, courseInfo }) {
   const [msgs, setMsgs] = React.useState(() => [{
     id: 0, role: "bot", fromVoice: false,
-    text: `Listo. Tengo cargados los datos de <strong>${courseInfo?.Name || "este curso"}</strong>. Puedo analizar riesgo, evidencias y desempeño por RA. Escríbeme o usa el micrófono 🎙️.`,
+    text: `Listo. Tengo cargados los datos de <strong>${courseInfo?.Name || "este curso"}</strong>. Pregúntame lo que quieras sobre el curso: riesgo, notas, cortes, contenido o qué hacer con un estudiante. Escríbeme o usa el micrófono 🎙️.`,
   }]);
   const [input, setInput] = React.useState("");
   const [aiStatus, setAiStatus] = React.useState("idle");
@@ -23,6 +25,9 @@ export default function VoiceAssistant({ studentRows, overview, raDashboard, cou
   const chatRef  = React.useRef(null);
   const recRef   = React.useRef(null);
   const inputRef = React.useRef(null);
+  const abortRef = React.useRef(null);
+
+  React.useEffect(() => () => abortRef.current?.abort(), []);
 
   React.useEffect(() => {
     if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
@@ -212,20 +217,81 @@ export default function VoiceAssistant({ studentRows, overview, raDashboard, cou
   }
 
   // ── Send message ──
-  function sendMsg(text, fromVoice = false) {
-    const t = (text || input).trim();
-    if (!t) return;
-    setInput("");
-    const uid = newMsgId();
-    setMsgs((prev) => [...prev, { id: uid, role: "user", fromVoice, text: t }]);
-    setAiStatus("thinking");
+  // Crea o actualiza la burbuja del asistente. `markdown` solo se guarda en
+  // respuestas de la IA: es lo que se reenvía como historial de la conversación.
+  function upsertBot(bid, html, markdown) {
+    setMsgs((prev) => (prev.some((m) => m.id === bid)
+      ? prev.map((m) => (m.id === bid ? { ...m, text: html, markdown } : m))
+      : [...prev, { id: bid, role: "bot", fromVoice: false, text: html, markdown }]));
+  }
+
+  // Turnos previos para la IA: preguntas del usuario y respuestas de la IA
+  // (las respuestas por reglas locales no se envían).
+  function aiHistory() {
+    return msgs.flatMap((m) => {
+      if (m.role === "user") return [{ role: "user", content: m.text }];
+      if (m.role === "bot" && m.markdown) return [{ role: "assistant", content: m.markdown }];
+      return [];
+    });
+  }
+
+  // Respaldo sin IA: las respuestas por reglas de siempre.
+  function answerLocally(t, bid, note) {
     setTimeout(() => {
       const resp = processCmd(t);
-      const bid = newMsgId() + 1;
-      setMsgs((prev) => [...prev, { id: bid, role: "bot", fromVoice: false, text: resp }]);
+      const html = note ? `<em>${note}</em><br>${resp}` : resp;
+      upsertBot(bid, html, undefined);
       setAiStatus("idle");
       if (voiceOut) speakText(resp, bid);
     }, thinkingDelayMs());
+  }
+
+  async function sendMsg(text, fromVoice = false) {
+    const t = (text || input).trim();
+    if (!t) return;
+    setInput("");
+    const history = aiHistory();
+    const uid = newMsgId();
+    const bid = uid + 1;
+    setMsgs((prev) => [...prev, { id: uid, role: "user", fromVoice, text: t }]);
+    setAiStatus("thinking");
+    if (!orgUnitId) { answerLocally(t, bid); return; }
+
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    let markdown = "";
+    let failure = null;
+    try {
+      await apiPostStream(`/gemelo/course/${orgUnitId}/assistant`, { question: t, history }, {
+        signal: ctrl.signal,
+        onEvent: (ev) => {
+          if (ev.type === "text") {
+            markdown += ev.text;
+            upsertBot(bid, simpleMarkdownToHtml(markdown), markdown);
+          } else if (ev.type === "done" && ev.truncated) {
+            markdown += "\n\n*(respuesta recortada)*";
+            upsertBot(bid, simpleMarkdownToHtml(markdown), markdown);
+          } else if (ev.type === "refusal" || ev.type === "error") {
+            failure = ev;
+          }
+        },
+      });
+    } catch (e) {
+      if (e?.name === "AbortError") return;
+      failure = { type: "error", message: e?.status === 503 ? "" : "No se pudo contactar al asistente IA." };
+    }
+    if (failure?.type === "refusal") {
+      upsertBot(bid, failure.message, undefined);
+      setAiStatus("idle");
+      return;
+    }
+    if (failure) {
+      answerLocally(t, bid, failure.message ? `${failure.message} Respuesta básica:` : "");
+      return;
+    }
+    setAiStatus("idle");
+    if (voiceOut && markdown) speakText(simpleMarkdownToHtml(markdown), bid);
   }
 
   // ── Mic ──
@@ -272,7 +338,7 @@ export default function VoiceAssistant({ studentRows, overview, raDashboard, cou
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--brand)", boxShadow: "0 0 8px var(--brand)", animation: aiStatus !== "idle" ? "pulse 1.4s ease infinite" : "none" }} />
           <div style={{ fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Asistente IA Académica</div>
-          <span className="tag" style={{ background: "var(--brand-light)", color: "var(--brand)", fontSize: 10 }}>2026.8.7 · 07/08/2026</span>
+          <span className="tag" style={{ background: "var(--brand-light)", color: "var(--brand)", fontSize: 10 }}>IA · Claude</span>
         </div>
         <div style={{ fontSize: 12, color: "var(--muted)" }}>
           {studentRows.length} estudiantes · {courseInfo?.Name || "Curso activo"}

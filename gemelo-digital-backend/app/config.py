@@ -146,6 +146,10 @@ class Settings:
     sentry_release: Optional[str]
     sentry_traces_sample_rate: str
 
+    # ── Asistente IA del curso (API de Claude) ───────────────────────────
+    anthropic_api_key: str
+    assistant_model: str
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -210,6 +214,8 @@ class Settings:
             sentry_environment=_env("SENTRY_ENVIRONMENT", "production"),
             sentry_release=_env("SENTRY_RELEASE"),
             sentry_traces_sample_rate=_env("SENTRY_TRACES_SAMPLE_RATE", "0.1"),
+            anthropic_api_key=_env("ANTHROPIC_API_KEY", ""),
+            assistant_model=_env("ASSISTANT_MODEL", "claude-sonnet-5-5"),
         )
 
     @property

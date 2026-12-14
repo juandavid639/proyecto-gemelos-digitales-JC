@@ -162,6 +162,20 @@ async function _fetchGetWithRetry(url, init) {
  *  - GET: reintenta fallos transitorios y exige respuesta JSON.
  *  - POST/PUT: serializa `body` como JSON y devuelve JSON o texto.
  */
+/** Convierte una respuesta no-ok en ApiError (y dispara el 401 global si aplica). */
+async function _throwApiError(res, path, sid) {
+  const errBody = _isJsonResponse(res)
+    ? await res.json().catch(() => ({}))
+    : await res.text().catch(() => "");
+  const msg =
+    typeof errBody === "string"
+      ? errBody
+      : errBody?.detail || errBody?.message || errBody?.error || JSON.stringify(errBody);
+  // Solo si la llamada iba autenticada: sin sid no hay sesión que invalidar
+  if (res.status === 401 && sid) _notifyUnauthorized({ path, status: 401 });
+  throw new ApiError(`HTTP ${res.status} - ${String(msg).slice(0, 600)}`, res.status, errBody);
+}
+
 async function request(method, path, { body, headers, signal } = {}) {
   const isGet = method === "GET";
   const sid = getSessionId();
@@ -184,18 +198,7 @@ async function request(method, path, { body, headers, signal } = {}) {
 
   const isJson = _isJsonResponse(res);
 
-  if (!res.ok) {
-    const errBody = isJson
-      ? await res.json().catch(() => ({}))
-      : await res.text().catch(() => "");
-    const msg =
-      typeof errBody === "string"
-        ? errBody
-        : errBody?.detail || errBody?.message || errBody?.error || JSON.stringify(errBody);
-    // Solo si la llamada iba autenticada: sin sid no hay sesión que invalidar
-    if (res.status === 401 && sid) _notifyUnauthorized({ path, status: 401 });
-    throw new ApiError(`HTTP ${res.status} - ${String(msg).slice(0, 600)}`, res.status, errBody);
-  }
+  if (!res.ok) await _throwApiError(res, path, sid);
 
   if (isGet) {
     if (!isJson) {
@@ -211,6 +214,46 @@ async function request(method, path, { body, headers, signal } = {}) {
 
 export async function apiGet(path, opts = {}) {
   return request("GET", path, { headers: opts.headers, signal: opts.signal });
+}
+
+/**
+ * POST que recibe Server-Sent Events (text/event-stream): llama a `onEvent`
+ * con cada `data: {json}` a medida que llega. Lanza ApiError si el servidor
+ * responde con error antes de empezar el stream.
+ */
+export async function apiPostStream(path, body, { onEvent, signal } = {}) {
+  const sid = getSessionId();
+  const res = await fetch(apiUrl(path), {
+    method: "POST",
+    credentials: "include",
+    headers: { Accept: "text/event-stream", "Content-Type": "application/json", ...authHeaders(sid) },
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+  if (!res.ok) await _throwApiError(res, path, sid);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const flush = (chunk) => {
+    for (const line of chunk.split("\n")) {
+      if (!line.startsWith("data: ")) continue;
+      let event;
+      try { event = JSON.parse(line.slice(6)); } catch { continue; }
+      onEvent?.(event);
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sep;
+    while ((sep = buffer.indexOf("\n\n")) >= 0) {
+      flush(buffer.slice(0, sep));
+      buffer = buffer.slice(sep + 2);
+    }
+  }
+  if (buffer.trim()) flush(buffer);
 }
 
 export async function apiPost(path, body, opts = {}) {

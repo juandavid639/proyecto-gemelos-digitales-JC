@@ -1,0 +1,270 @@
+"""Asistente IA del curso: responde preguntas del profesor/coordinador sobre
+UN curso con la API de Claude, usando los datos que el Gemelo ya calcula.
+
+Diseño:
+  - El contexto del curso se arma en el backend (nunca se confía en datos del
+    navegador): overview (DB-first), resumen de actividad docente (guardado en
+    Postgres por la vista de coordinador) y métricas por estudiante (snapshots).
+  - El contexto se serializa de forma determinista y se cachea 10 min por curso
+    para que los bytes no cambien entre preguntas: así la caché de prompts de
+    Claude lo reutiliza y las preguntas siguientes cuestan ~10% de la primera.
+  - La respuesta se emite como eventos SSE ({"type": "text"|"done"|"error"}).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("uvicorn.error")
+
+#|---------- Parámetros ----------|
+CONTEXT_TTL_S = 600.0          # contexto del curso reutilizado 10 min
+CONTEXT_CACHE_MAX = 200
+MAX_TOKENS = 8000              # tope de la respuesta (chat: respuestas cortas)
+EFFORT = "low"                 # chat: esfuerzo bajo es suficiente y más barato
+HISTORY_MAX_TURNS = 12
+HISTORY_MAX_CHARS = 4000
+QUESTION_MAX_CHARS = 2000
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+SYSTEM_PROMPT = """Eres el asistente del Visor de desempeño estudiantil de CESA (Colegio de Estudios Superiores de Administración). Ayudas a profesores y coordinadores a entender el estado de UN curso a partir de los datos que vienen en <datos_del_curso>.
+
+Cómo leer los datos:
+- Los porcentajes de desempeño van de 0 a 100. La nota equivalente sobre 10 es el porcentaje dividido entre 10 (72% = 7.2).
+- Umbrales de riesgo: desempeño por debajo de `thresholds.critical` es riesgo alto (crítico); por debajo de `thresholds.watch` es riesgo medio (observación); por encima, sólido.
+- "Cobertura" es el porcentaje del peso evaluativo del curso que ya tiene nota.
+- `resumenDocente` describe la actividad del profesor: reporte de notas por corte (estado "publicado", "parcial", "pendiente" o "vencido_sin_reporte"), contenido publicado, actividades creadas y entregas sin calificar.
+- Una sección con "error" significa que ese dato no se pudo leer de Brightspace; no lo trates como cero.
+- Si `resumenDocente` trae "sinDatos", todavía no hay resumen de actividad docente guardado: dilo así y sugiere abrir el Panel de coordinación para generarlo.
+
+Cómo responder:
+- En español, claro y directo. Por defecto responde en pocas líneas (hasta unas 200 palabras); extiéndete solo si te piden un informe o detalle.
+- Basa cada afirmación en los datos. Si un dato no está, dilo y sugiere dónde revisarlo en el tablero; nunca inventes nombres, notas ni fechas.
+- Cuando nombres estudiantes, incluye la cifra que justifica la mención (por ejemplo, desempeño y cobertura).
+- Si te piden recomendaciones, que sean acciones concretas que el profesor pueda hacer en Brightspace o con sus estudiantes.
+- Usa Markdown sencillo: negritas y listas cortas. Sin tablas ni encabezados grandes.
+- No menciones los nombres internos de los datos (como `resumenDocente` o `courseGradebook`); habla en términos del tablero ("resumen del curso", "actividad docente", "estudiantes").
+- Solo hablas de este curso y del uso del tablero; si te preguntan otra cosa, indícalo con amabilidad."""
+
+
+#|---------- Contexto del curso ----------|
+_CONTEXT_CACHE: Dict[int, Tuple[float, str]] = {}
+
+
+def clear_context_cache() -> None:
+    _CONTEXT_CACHE.clear()
+
+
+def _student_metrics_sync(org_unit_id: int) -> List[Dict[str, Any]]:
+    """Métricas por estudiante activo desde los snapshots de Postgres."""
+    from sqlalchemy import select
+
+    from app.db.models import Enrollment, Student, StudentCourseMetricSnapshot
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(StudentCourseMetricSnapshot)
+            .join(
+                Enrollment,
+                (Enrollment.org_unit_id == StudentCourseMetricSnapshot.org_unit_id)
+                & (Enrollment.brightspace_user_id == StudentCourseMetricSnapshot.brightspace_user_id),
+            )
+            .where(
+                StudentCourseMetricSnapshot.org_unit_id == org_unit_id,
+                Enrollment.is_active.is_(True),
+            )
+        ).scalars().all()
+        ids = [r.brightspace_user_id for r in rows]
+        names = {
+            s.brightspace_user_id: s.display_name
+            for s in db.execute(select(Student).where(Student.brightspace_user_id.in_(ids))).scalars().all()
+        } if ids else {}
+        out = [
+            {
+                "nombre": names.get(r.brightspace_user_id) or f"Estudiante {r.brightspace_user_id}",
+                "userId": r.brightspace_user_id,
+                "desempenoPct": r.current_performance_pct,
+                "coberturaPct": r.coverage_pct,
+                "itemsCalificados": r.graded_items_count,
+                "itemsTotales": r.total_items_count,
+                "vencidosSinEntregar": r.overdue_count,
+                "entregadosSinCalificar": r.pending_submitted_count,
+                "abiertos": r.open_count,
+                "riesgo": r.risk_level,
+            }
+            for r in rows
+        ]
+        out.sort(key=lambda s: str(s["nombre"]).lower())
+        return out
+    finally:
+        db.close()
+
+
+SUMMARY_PENDING_NOTE = (
+    "Aún no hay resumen de actividad docente guardado para este curso; "
+    "se genera al abrir el Panel de coordinación."
+)
+
+
+def _trim_summary(summary: Dict[str, Any]) -> Dict[str, Any]:
+    """Quita del resumen docente los metadatos de caché (cambian sin que
+    cambien los datos) y explica cuando todavía no hay resumen guardado."""
+    if (summary or {}).get("pending"):
+        return {"sinDatos": SUMMARY_PENDING_NOTE}
+    return {k: v for k, v in (summary or {}).items() if k not in {"fromCache", "cacheSource", "stale"}}
+
+
+def _trim_overview(ov: Dict[str, Any]) -> Dict[str, Any]:
+    keep = (
+        "studentsCount", "courseGradebook", "globalRiskDistribution", "performanceBands",
+        "thresholds", "alerts", "studentsAtRisk", "macroCompetencies", "lastSyncAt",
+    )
+    return {k: ov[k] for k in keep if isinstance(ov, dict) and k in ov}
+
+
+async def _safe(coro, label: str, ou: int):
+    try:
+        return await coro
+    except Exception as e:  # noqa: BLE001 — cada fuente es opcional
+        logger.warning("assistant ou=%s: %s no disponible (%s)", ou, label, e)
+        return {"error": f"No se pudo leer {label}"}
+
+
+async def build_course_context(src, svc, ou: int, *, clock=time.monotonic) -> str:
+    """Contexto del curso como JSON determinista (cacheado 10 min por curso)."""
+    from app.services.coordinator_summary import get_course_summary
+
+    key = int(ou)
+    now_m = clock()
+    hit = _CONTEXT_CACHE.get(key)
+    if hit and (now_m - hit[0]) < CONTEXT_TTL_S:
+        return hit[1]
+
+    info, overview, summary, students = await asyncio.gather(
+        _safe(svc.bs.get_course_info(key), "la información del curso", key),
+        _safe(src.overview(key), "el resumen del curso", key),
+        # Solo lo ya guardado: calcular el resumen docente aquí haría esperar
+        # decenas de llamadas a Brightspace antes de la primera respuesta.
+        _safe(get_course_summary(src, key, cached_only=True), "el resumen docente", key),
+        _safe(asyncio.to_thread(_student_metrics_sync, key), "las métricas por estudiante", key),
+    )
+    info = info if isinstance(info, dict) else {}
+    context = {
+        "curso": {
+            "orgUnitId": key,
+            "nombre": info.get("Name"),
+            "codigo": info.get("Code"),
+            "inicio": info.get("StartDate"),
+            "fin": info.get("EndDate"),
+        },
+        "resumenCurso": _trim_overview(overview) if "error" not in (overview or {}) else overview,
+        "resumenDocente": _trim_summary(summary) if isinstance(summary, dict) else summary,
+        "estudiantes": students,
+    }
+    text = json.dumps(context, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    if len(_CONTEXT_CACHE) >= CONTEXT_CACHE_MAX:
+        _CONTEXT_CACHE.clear()
+    _CONTEXT_CACHE[key] = (now_m, text)
+    return text
+
+
+#|---------- Conversación ----------|
+def sanitize_history(history: Optional[List[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """Últimos turnos válidos, solo texto, empezando por un turno del usuario."""
+    clean: List[Dict[str, str]] = []
+    for turn in (history or [])[-HISTORY_MAX_TURNS:]:
+        role = (turn or {}).get("role")
+        content = (turn or {}).get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
+            continue
+        clean.append({"role": role, "content": content.strip()[:HISTORY_MAX_CHARS]})
+    while clean and clean[0]["role"] != "user":
+        clean.pop(0)
+    return clean
+
+
+def build_request(context_text: str, history: List[Dict[str, str]], question: str, model: str) -> Dict[str, Any]:
+    """Parámetros de la llamada a Claude. Prefijo estable (system + datos del
+    curso, con cache_control) y lo variable (historial + pregunta) al final."""
+    return {
+        "model": model,
+        "max_tokens": MAX_TOKENS,
+        "system": [
+            {"type": "text", "text": SYSTEM_PROMPT},
+            {
+                "type": "text",
+                "text": f"<datos_del_curso>\n{context_text}\n</datos_del_curso>",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ],
+        "messages": history + [{"role": "user", "content": question.strip()[:QUESTION_MAX_CHARS]}],
+        "output_config": {"effort": EFFORT},
+        "betas": [FALLBACK_BETA],
+        "fallbacks": "default",
+    }
+
+
+def sse(payload: Dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+_client = None
+
+
+def get_client():
+    """Cliente async compartido (lee la key de Settings, cargada del .env/taskdef)."""
+    global _client
+    if _client is None:
+        import anthropic
+
+        from app.config import settings
+
+        _client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=90.0, max_retries=2)
+    return _client
+
+
+def _error_message(exc: BaseException) -> str:
+    import anthropic
+
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "La API key de Anthropic no es válida. Revisa ANTHROPIC_API_KEY."
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return "La API key de Anthropic no tiene permiso para este modelo."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "El asistente está recibiendo demasiadas consultas; intenta de nuevo en un minuto."
+    if isinstance(exc, anthropic.BadRequestError):
+        return "No se pudo procesar la pregunta (solicitud inválida)."
+    if isinstance(exc, anthropic.APIStatusError):
+        return "El servicio de IA no respondió correctamente; intenta de nuevo."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "No hay conexión con el servicio de IA; intenta de nuevo."
+    return "Ocurrió un error inesperado en el asistente."
+
+
+async def stream_answer(client, params: Dict[str, Any], *, ou: int) -> AsyncIterator[str]:
+    """Emite la respuesta como eventos SSE. Nunca lanza: los errores salen como
+    {"type": "error"} para que el chat lo muestre."""
+    try:
+        async with client.beta.messages.stream(**params) as stream:
+            async for text in stream.text_stream:
+                yield sse({"type": "text", "text": text})
+            final = await stream.get_final_message()
+        usage = getattr(final, "usage", None)
+        logger.info(
+            "assistant ou=%s model=%s stop=%s in=%s cache_read=%s cache_write=%s out=%s",
+            ou, getattr(final, "model", "?"), final.stop_reason,
+            getattr(usage, "input_tokens", None), getattr(usage, "cache_read_input_tokens", None),
+            getattr(usage, "cache_creation_input_tokens", None), getattr(usage, "output_tokens", None),
+        )
+        if final.stop_reason == "refusal":
+            yield sse({"type": "refusal", "message": "El asistente no puede responder esa pregunta. Intenta reformularla."})
+            return
+        yield sse({"type": "done", "truncated": final.stop_reason == "max_tokens"})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("assistant ou=%s fallo: %s", ou, e)
+        yield sse({"type": "error", "message": _error_message(e)})

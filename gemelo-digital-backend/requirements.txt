@@ -11,3 +11,4 @@ APScheduler==3.10.4
 psycopg[binary]==3.2.13
 slowapi==0.1.9
 sentry-sdk[fastapi]==2.66.0
+anthropic==2.20.0

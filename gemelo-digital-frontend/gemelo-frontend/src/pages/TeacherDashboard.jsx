@@ -1574,6 +1574,7 @@ const contentKpis = useMemo(() => {
           <div className="fade-up tab-enter">
             <ErrorBoundary sectionName="Asistente de voz">
               <VoiceAssistant
+                orgUnitId={orgUnitId}
                 studentRows={studentRows}
                 overview={overview}
                 raDashboard={raDashboard}
