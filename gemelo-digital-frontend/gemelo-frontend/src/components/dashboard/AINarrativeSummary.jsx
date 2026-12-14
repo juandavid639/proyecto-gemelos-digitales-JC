@@ -5,6 +5,9 @@ import { apiGet } from "../../utils/api";
 import { fmtRelative } from "../../pages/coordinator/coordinatorUtils";
 import AiMarkdown from "../ai/AiMarkdown";
 
+const POLL_MS = 4000;          // consulta mientras el servidor genera el resumen
+const POLL_MAX_TRIES = 45;     // ~3 min
+
 /**
  * AINarrativeSummary: resumen semanal del curso. Con `orgUnitId` lo pide al
  * backend, que lo redacta con la IA una vez al día (GET /ai-summary). Mientras
@@ -13,21 +16,35 @@ import AiMarkdown from "../ai/AiMarkdown";
  */
 // Nota: el padre también pasa `overview`, pero el resumen ya no lo usa.
 function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = null, raDashboard = null, contentKpis = null }) {
-  // Resumen de la IA: {status: "idle"|"loading"|"ok"|"error", content, generatedAt}
+  // Resumen de la IA: {status: "idle"|"ok"|"error", content, generatedAt, updating}.
+  // El servidor lo genera en segundo plano: mientras responde "generating" se
+  // vuelve a consultar cada POLL_MS (mostrando el resumen anterior si existe).
   const [ai, setAi] = useState({ status: "idle" });
   const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     if (!orgUnitId) return undefined;
     let alive = true;
-    apiGet(`/gemelo/course/${orgUnitId}/ai-summary${reloadKey ? "?refresh=true" : ""}`)
-      .then((d) => { if (alive) setAi({ ou: orgUnitId, status: d?.content ? "ok" : "error", content: d?.content, generatedAt: d?.generatedAt }); })
-      .catch(() => { if (alive) setAi({ ou: orgUnitId, status: "error" }); });
-    return () => { alive = false; };
+    let timer = null;
+    let tries = 0;
+    const fetchSummary = (refresh) => {
+      apiGet(`/gemelo/course/${orgUnitId}/ai-summary${refresh ? "?refresh=true" : ""}`)
+        .then((d) => {
+          if (!alive) return;
+          const generating = d?.status === "generating";
+          if (d?.content) setAi({ ou: orgUnitId, status: "ok", content: d.content, generatedAt: d.generatedAt, updating: generating });
+          else if (!generating) setAi({ ou: orgUnitId, status: "error" });
+          if (generating && tries++ < POLL_MAX_TRIES) timer = setTimeout(() => fetchSummary(false), POLL_MS);
+          else if (generating) setAi((prev) => (prev.content ? { ...prev, updating: false } : { ou: orgUnitId, status: "error" }));
+        })
+        .catch(() => { if (alive) setAi((prev) => (prev.ou === orgUnitId && prev.content ? { ...prev, updating: false } : { ou: orgUnitId, status: "error" })); });
+    };
+    fetchSummary(reloadKey > 0);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [orgUnitId, reloadKey]);
   // Lo que llegó para otro curso (o antes de regenerar) se trata como "cargando".
   const current = ai.ou === orgUnitId ? ai : { status: "idle" };
-  const aiLoading = Boolean(orgUnitId) && current.status === "idle";
-  const regenerate = () => { setAi({ status: "idle" }); setReloadKey((k) => k + 1); };
+  const aiLoading = Boolean(orgUnitId) && (current.status === "idle" || current.updating);
+  const regenerate = () => { setAi((prev) => ({ ...prev, updating: true })); setReloadKey((k) => k + 1); };
   // Estado de la lectura por voz: "idle" (sin sonar) | "loading" (pidiendo el
   // audio al backend) | "playing" (sonando). Permite deshabilitar el boton
   // mientras carga y mostrar "Detener" mientras suena.
@@ -154,8 +171,8 @@ function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = n
       )}
       {orgUnitId && (
         <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 10 }} aria-live="polite">
-          {aiLoading && "✨ Generando el resumen con IA…"}
-          {current.status === "ok" && `✨ Redactado con IA ${fmtRelative(current.generatedAt)}`}
+          {aiLoading && (current.content ? "✨ Actualizando el resumen con IA…" : "✨ Generando el resumen con IA…")}
+          {!aiLoading && current.status === "ok" && `✨ Redactado con IA ${fmtRelative(current.generatedAt)}`}
           {current.status === "error" && "Resumen calculado automáticamente (la IA no está disponible)."}
         </div>
       )}

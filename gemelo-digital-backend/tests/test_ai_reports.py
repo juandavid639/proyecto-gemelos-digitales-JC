@@ -43,6 +43,20 @@ class FakeClient:
         self.beta = SimpleNamespace(messages=_M())
 
 
+@pytest.fixture(autouse=True)
+def _sin_trabajos():
+    ai_reports.clear_jobs()
+    yield
+    ai_reports.clear_jobs()
+
+
+async def _esperar_trabajos():
+    import asyncio
+
+    while ai_reports._JOBS:
+        await asyncio.gather(*list(ai_reports._JOBS.values()), return_exceptions=True)
+
+
 @pytest.fixture
 def store(monkeypatch):
     docs = {}
@@ -73,16 +87,45 @@ def contexto(monkeypatch):
     return ctx
 
 
-async def test_resumen_semanal_se_genera_restaura_y_guarda(store, contexto, monkeypatch):
+async def test_resumen_semanal_se_genera_en_segundo_plano(store, contexto, monkeypatch):
     client = FakeClient("Prioriza a **E-001** esta semana.")
     monkeypatch.setattr(ca, "get_client", lambda: client)
-    doc = await ai_reports.weekly_summary(None, None, 7)
-    assert doc["content"] == "Prioriza a **Ana Ruiz** esta semana." and doc["fromCache"] is False
+    first = await ai_reports.weekly_summary(None, None, 7)
+    assert first["status"] == "generating" and "content" not in first
+    # Una segunda consulta mientras genera no lanza otro trabajo
+    assert (await ai_reports.weekly_summary(None, None, 7))["status"] == "generating"
+    await _esperar_trabajos()
+    assert len(client.calls) == 1
     assert client.calls[0]["tool_choice"] == {"type": "none"} and client.calls[0]["tools"]
-    # Segunda visita: sale de lo guardado, sin llamar a la IA
+    monkeypatch.setattr(ai_store, "is_fresh", lambda d, ttl: d is not None)
+    ready = await ai_reports.weekly_summary(None, None, 7)
+    assert ready["status"] == "ready" and ready["content"] == "Prioriza a **Ana Ruiz** esta semana."
+    assert len(client.calls) == 1
+
+
+async def test_regenerar_resumen_devuelve_el_anterior_mientras_genera(store, contexto, monkeypatch):
+    store[("course_weekly", "7")] = {"content": "viejo", "generatedAt": "2026-12-13T10:00:00+00:00"}
     monkeypatch.setattr(ai_store, "is_fresh", lambda d, ttl: True)
+    monkeypatch.setattr(ca, "get_client", lambda: FakeClient("nuevo"))
+    out = await ai_reports.weekly_summary(None, None, 7, refresh=True)
+    assert out["status"] == "generating" and out["content"] == "viejo"
+    # Las consultas siguientes (sin refresh) siguen esperando aunque el anterior esté vigente
     again = await ai_reports.weekly_summary(None, None, 7)
-    assert again["fromCache"] is True and len(client.calls) == 1
+    assert again["status"] == "generating"
+    await _esperar_trabajos()
+    assert store[("course_weekly", "7")]["content"] == "nuevo"
+
+
+async def test_fallo_del_trabajo_se_informa(store, contexto, monkeypatch):
+    class Boom:
+        def __init__(self):
+            self.beta = type("B", (), {"messages": type("M", (), {"stream": lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x"))})()})()
+
+    monkeypatch.setattr(ca, "get_client", lambda: Boom())
+    await ai_reports.weekly_summary(None, None, 7)
+    await _esperar_trabajos()
+    out = await ai_reports.weekly_summary(None, None, 7)
+    assert out["status"] == "error" and out["message"]
 
 
 def test_fila_de_curso_para_el_informe_sin_nombres_de_estudiantes():
@@ -102,18 +145,36 @@ def test_fila_de_curso_para_el_informe_sin_nombres_de_estudiantes():
 
 async def test_informe_sin_datos_guardados(store):
     out = await ai_reports.semester_report({"id": 1}, [{"id": "5"}], {"5": {"pending": True}}, scope_key="1:u")
-    assert out == {"content": None, "pendingCourses": 1, "error": "sin_datos"}
+    assert out["error"] == "sin_datos" and out["pendingCourses"] == 1
+    assert ai_reports._JOBS == {}
 
 
-async def test_informe_del_semestre(store, monkeypatch):
+async def test_informe_del_semestre_en_segundo_plano_y_sin_cache(store, monkeypatch):
     client = FakeClient("## Panorama general\nTodo bien.")
     monkeypatch.setattr(ca, "get_client", lambda: client)
     summaries = {"5": {"risk": {"studentsCount": 10}}, "6": {"pending": True}}
-    out = await ai_reports.semester_report({"id": 1, "code": "202620"}, [{"id": "5", "name": "A"}, {"id": "6"}], summaries, scope_key="1:u")
-    assert out["content"].startswith("## Panorama") and out["pendingCourses"] == 1
+    courses = [{"id": "5", "name": "A"}, {"id": "6"}]
+    out = await ai_reports.semester_report({"id": 1, "code": "202620"}, courses, summaries, scope_key="1:u")
+    assert out["status"] == "generating" and out["pendingCourses"] == 1
+    await _esperar_trabajos()
     sent = client.calls[0]
-    assert "<datos_del_semestre>" in sent["system"][1]["text"] and "tools" not in sent
-    assert sent["output_config"]["effort"] == "medium"
+    assert "<datos_del_semestre>" in sent["system"][1]["text"] and "cache_control" not in sent["system"][1]
+    assert "tools" not in sent and sent["output_config"]["effort"] == "medium"
+    monkeypatch.setattr(ai_store, "is_fresh", lambda d, ttl: d is not None)
+    ready = await ai_reports.semester_report({"id": 1}, courses, summaries, scope_key="1:u")
+    assert ready["status"] == "ready" and ready["content"].startswith("## Panorama")
+    assert ready["nextAvailableAt"].startswith("2026-12-21")
+
+
+async def test_informe_limitado_a_uno_por_semana(store, monkeypatch):
+    store[("semester_report", "1:u")] = {"content": "informe", "generatedAt": "2026-12-14T10:00:00+00:00"}
+    monkeypatch.setattr(ai_store, "is_fresh", lambda d, ttl: ttl == ai_reports.REPORT_TTL_S)
+    client = FakeClient("otro")
+    monkeypatch.setattr(ca, "get_client", lambda: client)
+    out = await ai_reports.semester_report({"id": 1}, [{"id": "5"}], {"5": {"risk": {}}}, scope_key="1:u", refresh=True)
+    assert out["status"] == "ready" and out["content"] == "informe" and out["limited"] is True
+    assert client.calls == [] and ai_reports._JOBS == {}
+    assert ai_reports.REPORT_TTL_S == 7 * 24 * 3600
 
 
 async def test_borrador_de_alerta(store, contexto, monkeypatch):

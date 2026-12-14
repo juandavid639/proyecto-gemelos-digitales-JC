@@ -1,7 +1,11 @@
 """Textos generados con IA a partir de los datos del Gemelo:
 
 - Resumen semanal de un curso (para el tablero docente), guardado 24 h.
-- Informe del semestre para coordinadores (qué profesores necesitan apoyo).
+- Informe del semestre para coordinadores (qué profesores necesitan apoyo),
+  como máximo uno por semana.
+
+Los dos se generan en segundo plano: el endpoint responde al instante con el
+estado y el navegador vuelve a consultar.
 - Borradores de alertas tempranas por correo (solo los envía un administrador).
 - Contexto y prompt del asistente para estudiantes (solo sus propios datos).
 
@@ -22,7 +26,8 @@ from app.services.assistant_privacy import Pseudonymizer
 logger = logging.getLogger("uvicorn.error")
 
 WEEKLY_TTL_S = 24 * 3600.0
-REPORT_TTL_S = 6 * 3600.0
+REPORT_TTL_S = 7 * 24 * 3600.0   # un informe por semana (por período y usuario)
+JOB_ERROR_TTL_S = 120.0          # un fallo reciente se informa en vez de reintentar en bucle
 ALERTS_MAX_COURSES = 40
 ALERTS_CONCURRENCY = 3
 
@@ -44,6 +49,58 @@ def restore(pseudo: Pseudonymizer, text: str) -> str:
     return r.feed(text) + r.flush()
 
 
+#|---------- Generación en segundo plano ----------|
+# Los textos largos (resumen semanal, informe) se generan fuera de la solicitud
+# HTTP: el endpoint responde al instante {"status": "generating"} y el navegador
+# vuelve a consultar hasta {"status": "ready"}. Así ninguna solicitud espera
+# decenas de segundos en el balanceador (latencia p95 / límite de 60 s del ALB).
+_JOBS: Dict[Tuple[str, str], "asyncio.Task[Any]"] = {}
+_JOB_ERRORS: Dict[Tuple[str, str], Tuple[float, str]] = {}
+
+
+def clear_jobs() -> None:
+    for task in _JOBS.values():
+        task.cancel()
+    _JOBS.clear()
+    _JOB_ERRORS.clear()
+
+
+def job_running(kind: str, key: str) -> bool:
+    task = _JOBS.get((kind, key))
+    return bool(task and not task.done())
+
+
+def recent_job_error(kind: str, key: str, *, clock=time.monotonic) -> Optional[str]:
+    hit = _JOB_ERRORS.get((kind, key))
+    if hit and (clock() - hit[0]) < JOB_ERROR_TTL_S:
+        return hit[1]
+    return None
+
+
+def start_job(kind: str, key: str, factory, *, clock=time.monotonic) -> None:
+    """Lanza `factory()` en segundo plano si no hay ya un trabajo para (kind, key)."""
+    if job_running(kind, key):
+        return
+    _JOB_ERRORS.pop((kind, key), None)
+
+    async def runner():
+        try:
+            await factory()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ai job %s/%s fallo: %s", kind, key, e)
+            _JOB_ERRORS[(kind, key)] = (clock(), ca.error_message(e))
+        finally:
+            _JOBS.pop((kind, key), None)
+
+    _JOBS[(kind, key)] = asyncio.create_task(runner())
+
+
+def _status(doc: Optional[Dict[str, Any]], status: str, **extra) -> Dict[str, Any]:
+    return {**(doc or {}), "status": status, **extra}
+
+
 #|---------- Resumen semanal del curso ----------|
 WEEKLY_INSTRUCTION = """Redacta el resumen semanal de este curso para el profesor, en Markdown sencillo y máximo 220 palabras, con estas partes:
 1. **Estado general**: 2 o 3 frases con las cifras clave (desempeño promedio, cobertura, distribución de riesgo).
@@ -53,24 +110,37 @@ WEEKLY_INSTRUCTION = """Redacta el resumen semanal de este curso para el profeso
 No inventes datos y no uses tablas."""
 
 
-async def weekly_summary(src, svc, ou: int, *, refresh: bool = False, user_id: Optional[str] = None) -> Dict[str, Any]:
+async def generate_weekly_summary(src, svc, ou: int, *, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Redacta y guarda el resumen semanal del curso."""
     from app.config import settings
 
-    key = str(int(ou))
-    if not refresh:
-        doc = await asyncio.to_thread(ai_store.get_document, "course_weekly", key)
-        if ai_store.is_fresh(doc, WEEKLY_TTL_S):
-            return {**doc, "fromCache": True}
     ctx = await ca.build_course_context(src, svc, ou, pseudonymize=ca.pseudonymize_enabled())
     params = ca.build_request(ctx.text, [], WEEKLY_INSTRUCTION, settings.assistant_model, max_tokens=4000)
     params["tool_choice"] = {"type": "none"}  # mismo prefijo que el chat (caché compartida), sin herramientas
     text, usage = await generate_text(ca.get_client(), params, kind="ai_weekly", ou=ou)
     content = restore(ctx.pseudo, text)
-    doc = await asyncio.to_thread(
-        ai_store.save_document, "course_weekly", key, content,
+    return await asyncio.to_thread(
+        ai_store.save_document, "course_weekly", str(int(ou)), content,
         meta={"usage": usage}, model=settings.assistant_model, created_by=user_id,
     )
-    return {**(doc or {"content": content, "generatedAt": None}), "fromCache": False}
+
+
+async def weekly_summary(src, svc, ou: int, *, refresh: bool = False, user_id: Optional[str] = None) -> Dict[str, Any]:
+    """Estado del resumen semanal: "ready" (guardado y vigente), "generating"
+    (en curso; trae el anterior si existe) o "error". Nunca espera a la IA."""
+    key = str(int(ou))
+    doc = await asyncio.to_thread(ai_store.get_document, "course_weekly", key)
+    # Primero el trabajo en curso: al regenerar, el resumen anterior sigue
+    # "vigente" y devolverlo como listo cortaría la espera del navegador.
+    if job_running("course_weekly", key):
+        return _status(doc, "generating")
+    if not refresh and ai_store.is_fresh(doc, WEEKLY_TTL_S):
+        return _status(doc, "ready")
+    err = recent_job_error("course_weekly", key)
+    if err and not refresh:
+        return _status(doc, "error", message=err)
+    start_job("course_weekly", key, lambda: generate_weekly_summary(src, svc, ou, user_id=user_id))
+    return _status(doc, "generating")
 
 
 #|---------- Informe del semestre (coordinación) ----------|
@@ -128,21 +198,7 @@ Cursos o profesores con buen desempeño y reporte al día.
 Máximo unas 700 palabras."""
 
 
-async def semester_report(
-    semester: Dict[str, Any],
-    courses: List[Dict[str, Any]],
-    summaries: Dict[str, Dict[str, Any]],
-    *,
-    scope_key: str,
-    refresh: bool = False,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    from app.config import settings
-
-    if not refresh:
-        doc = await asyncio.to_thread(ai_store.get_document, "semester_report", scope_key)
-        if ai_store.is_fresh(doc, REPORT_TTL_S):
-            return {**doc, "fromCache": True}
+def report_rows(courses: List[Dict[str, Any]], summaries: Dict[str, Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
     rows, pending = [], 0
     for c in courses:
         s = summaries.get(str(c.get("id")))
@@ -150,8 +206,15 @@ async def semester_report(
             pending += 1
             continue
         rows.append(course_row(c, s))
-    if not rows:
-        return {"content": None, "pendingCourses": pending, "error": "sin_datos"}
+    return rows, pending
+
+
+async def generate_semester_report(
+    semester: Dict[str, Any], rows: List[Dict[str, Any]], pending: int, *, scope_key: str, user_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Redacta y guarda el informe del semestre."""
+    from app.config import settings
+
     data = {
         "semestre": {"codigo": semester.get("code"), "nombre": semester.get("name")},
         "cursosAnalizados": len(rows),
@@ -163,13 +226,52 @@ async def semester_report(
         "", [], REPORT_INSTRUCTION, settings.assistant_model,
         system_prompt=REPORT_SYSTEM, tools=False, max_tokens=8000, effort="medium",
     )
-    params["system"][1]["text"] = f"<datos_del_semestre>\n{text_ctx}\n</datos_del_semestre>"
+    # Sin caché de prompts: el informe no se repite en minutos y escribir en caché cuesta 25% más.
+    params["system"][1] = {"type": "text", "text": f"<datos_del_semestre>\n{text_ctx}\n</datos_del_semestre>"}
     text, usage = await generate_text(ca.get_client(), params, kind="ai_semester_report", ou=semester.get("id"))
-    doc = await asyncio.to_thread(
+    return await asyncio.to_thread(
         ai_store.save_document, "semester_report", scope_key, text,
         meta={"usage": usage, "courses": len(rows), "pending": pending}, model=settings.assistant_model, created_by=user_id,
     )
-    return {**(doc or {"content": text}), "pendingCourses": pending, "fromCache": False}
+
+
+def next_available(doc: Optional[Dict[str, Any]]) -> Optional[str]:
+    from datetime import datetime, timedelta
+
+    try:
+        return (datetime.fromisoformat(doc["generatedAt"]) + timedelta(seconds=REPORT_TTL_S)).isoformat()
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+async def semester_report(
+    semester: Dict[str, Any],
+    courses: List[Dict[str, Any]],
+    summaries: Dict[str, Dict[str, Any]],
+    *,
+    scope_key: str,
+    refresh: bool = False,
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Estado del informe del semestre. Se genera como máximo UNA vez por
+    semana por período y usuario: mientras el último tenga menos de 7 días se
+    devuelve ese (aunque pidan regenerar) con `nextAvailableAt`."""
+    doc = await asyncio.to_thread(ai_store.get_document, "semester_report", scope_key)
+    if ai_store.is_fresh(doc, REPORT_TTL_S):
+        return _status(doc, "ready", nextAvailableAt=next_available(doc), limited=bool(refresh))
+    if job_running("semester_report", scope_key):
+        return _status(None, "generating")
+    err = recent_job_error("semester_report", scope_key)
+    if err and not refresh:
+        return _status(None, "error", message=err)
+    rows, pending = report_rows(courses, summaries)
+    if not rows:
+        return {"status": "error", "content": None, "pendingCourses": pending, "error": "sin_datos"}
+    start_job(
+        "semester_report", scope_key,
+        lambda: generate_semester_report(semester, rows, pending, scope_key=scope_key, user_id=user_id),
+    )
+    return _status(None, "generating", pendingCourses=pending)
 
 
 #|---------- Alertas tempranas (borradores; las envía el administrador) ----------|

@@ -75,9 +75,29 @@ alarm "alb-target-5xx" "La app devuelve 5xx (>=10 en 5 min, 2 de 3 periodos)" \
 alarm "alb-elb-5xx" "El ALB responde 502/503/504 (tareas caidas o sin targets sanos)" \
   AWS/ApplicationELB HTTPCode_ELB_5XX_Count Sum 300 2 2 5 GreaterThanOrEqualToThreshold notBreaching \
   "Name=LoadBalancer,Value=${ALB_DIM}"
-alarm "alb-latency-p95" "Latencia p95 > 5 s (3 de 5 periodos de 5 min)" \
-  AWS/ApplicationELB TargetResponseTime p95 300 5 3 5 GreaterThanThreshold notBreaching \
-  "Name=LoadBalancer,Value=${ALB_DIM}"
+# Latencia p95: solo cuenta los periodos con tráfico suficiente (>= 50
+# solicitudes en 5 min). Con poco tráfico el p95 es, en la práctica, la
+# solicitud más lenta (p. ej. un chat de IA en streaming o un informe), y la
+# alarma saltaba sin que el servicio estuviera degradado.
+LATENCY_MIN_REQUESTS=50
+LATENCY_METRICS=$(cat <<JSON
+[
+  {"Id": "p95", "ReturnData": false, "MetricStat": {"Metric": {"Namespace": "AWS/ApplicationELB", "MetricName": "TargetResponseTime",
+    "Dimensions": [{"Name": "LoadBalancer", "Value": "${ALB_DIM}"}]}, "Period": 300, "Stat": "p95"}},
+  {"Id": "reqs", "ReturnData": false, "MetricStat": {"Metric": {"Namespace": "AWS/ApplicationELB", "MetricName": "RequestCount",
+    "Dimensions": [{"Name": "LoadBalancer", "Value": "${ALB_DIM}"}]}, "Period": 300, "Stat": "Sum"}},
+  {"Id": "latency", "Label": "p95 con trafico suficiente", "ReturnData": true,
+    "Expression": "IF(reqs >= ${LATENCY_MIN_REQUESTS}, p95, 0)"}
+]
+JSON
+)
+run aws cloudwatch put-metric-alarm --region "$REGION" \
+  --alarm-name "${PREFIX}/alb-latency-p95" \
+  --alarm-description "Latencia p95 > 5 s (3 de 5 periodos de 5 min con >= ${LATENCY_MIN_REQUESTS} solicitudes)" \
+  --metrics "$LATENCY_METRICS" \
+  --evaluation-periods 5 --datapoints-to-alarm 3 \
+  --threshold 5 --comparison-operator GreaterThanThreshold --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" --ok-actions "$TOPIC_ARN"
 
 echo "== Logs (metric filters)"
 # filter NOMBRE_METRICA PATRON

@@ -86,3 +86,29 @@ describe("AINarrativeSummary", () => {
     await screen.findByText(/la IA no está disponible/);
   });
 });
+
+describe("AiReportPanel", () => {
+  it("espera mientras se genera y muestra el próximo informe disponible", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { default: AiReportPanel } = await import("../../pages/coordinator/AiReportPanel");
+      apiPost
+        .mockResolvedValueOnce({ status: "generating" })
+        .mockResolvedValueOnce({
+          status: "ready", content: "## Panorama general\nTodo en orden.",
+          generatedAt: new Date().toISOString(), nextAvailableAt: new Date(Date.now() + 6 * 86400000).toISOString(),
+        });
+      render(<AiReportPanel semesterId="45558" semesterLabel="2026-II" />);
+      fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+      await screen.findByText(/puede tardar hasta un minuto/);
+      await vi.advanceTimersByTimeAsync(5000);
+      await screen.findByText("Todo en orden.");
+      expect(apiPost).toHaveBeenCalledTimes(2);
+      expect(apiPost.mock.calls[1][1]).toEqual({ semesterId: 45558, refresh: false });
+      expect(screen.getByText(/próximo informe disponible el/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Regenerar" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
