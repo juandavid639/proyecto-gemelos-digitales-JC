@@ -153,6 +153,7 @@ def course_row(course: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any
     gr = ok(summary.get("gradeReporting")) or {}
     content = ok(summary.get("content")) or {}
     backlog = ok(summary.get("gradingBacklog")) or {}
+    final = ok(summary.get("finalGrade")) or {}
     cortes = [
         {"corte": c.get("period"), "estado": c.get("status"), "pctConNota": c.get("pct")}
         for c in (gr.get("cortes") or []) if isinstance(c, dict)
@@ -171,6 +172,13 @@ def course_row(course: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any
         "temasPublicados": content.get("topics"),
         "entregasSinCalificar": backlog.get("pending"),
         "diasEntregaMasAntigua": backlog.get("oldestPendingDays"),
+        "notaFinalCalculada": {
+            "promedioPct": final.get("avgPct"),
+            "estudiantesConNota": final.get("studentsWithGrade"),
+            "estudiantes": final.get("studentsTotal"),
+            "distribucion": final.get("distribution"),
+            "publicadas": final.get("released"),
+        } if final.get("available") else None,
         "datosDe": summary.get("generatedAt"),
     }
 
@@ -179,6 +187,7 @@ REPORT_SYSTEM = """Eres el asistente de coordinación académica del Visor de de
 
 - Los porcentajes van de 0 a 100; la nota sobre 10 es el porcentaje dividido entre 10.
 - Estados de corte: "publicado", "parcial", "pendiente", "vencido_sin_reporte" (el más grave).
+- `notaFinalCalculada` es la "Calificación final calculada" del libro de calificaciones de Brightspace (promedio en %, cuántos estudiantes la tienen, distribución crítico <50% / observación 50-70% / sólido >=70% y cuántas están publicadas). Es la referencia principal del resultado del curso; si es null, el curso no tiene calificación final configurada.
 - Un valor null significa que no hay dato; no lo trates como cero.
 - Basa cada afirmación en los datos, con cifras; nunca inventes cursos, profesores ni números.
 - No escribas nombres internos de los datos (como `usaCortes`, `datosDe` o `null`); explícalos con palabras ("no usa cortes", "sin dato").

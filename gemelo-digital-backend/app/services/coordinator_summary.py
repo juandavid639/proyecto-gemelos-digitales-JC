@@ -119,6 +119,63 @@ def has_grade_value(row: Any) -> bool:
     return isinstance(dg, str) and dg.strip() not in ("", "-", "--")
 
 
+def grade_pct(row: Any) -> Optional[float]:
+    """Porcentaje (0-100) de una fila UserGradeValue o GradeValue plano."""
+    gv = row.get("GradeValue") if isinstance(row, dict) and "GradeValue" in row else row
+    if not isinstance(gv, dict):
+        return None
+    for num_k, den_k in (("PointsNumerator", "PointsDenominator"), ("WeightedNumerator", "WeightedDenominator")):
+        num, den = gv.get(num_k), gv.get(den_k)
+        try:
+            if num is not None and den:
+                return max(0.0, min(100.0, float(num) / float(den) * 100.0))
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+    return None
+
+
+def summarize_final_grades(
+    rows: Iterable[Dict[str, Any]],
+    student_ids: set,
+    *,
+    critical: float = 50.0,
+    watch: float = 70.0,
+) -> Dict[str, Any]:
+    """Calificación final calculada del curso (solo estudiantes): cobertura,
+    promedio, extremos, distribución por umbrales y cuántas están publicadas."""
+    rows = [r for r in rows if isinstance(r, dict)]
+    if student_ids:
+        rows = [r for r in rows if _row_user_id(r) in student_ids]
+    total = len(student_ids) if student_ids else len(rows)
+    pcts, released, name = [], 0, None
+    for r in rows:
+        gv = r.get("GradeValue") if isinstance(r.get("GradeValue"), dict) else None
+        if gv and not name:
+            name = gv.get("GradeObjectName")
+        if gv and gv.get("ReleasedDate"):
+            released += 1
+        p = grade_pct(r)
+        if p is not None:
+            pcts.append(p)
+    n = len(pcts)
+    return {
+        "available": True,
+        "gradeObjectName": name,
+        "studentsTotal": total,
+        "studentsWithGrade": n,
+        "pctWithGrade": round(n / total * 100.0, 1) if total else None,
+        "avgPct": round(sum(pcts) / n, 1) if n else None,
+        "minPct": round(min(pcts), 1) if n else None,
+        "maxPct": round(max(pcts), 1) if n else None,
+        "distribution": {
+            "critico": sum(1 for p in pcts if p < critical),
+            "observacion": sum(1 for p in pcts if critical <= p < watch),
+            "solido": sum(1 for p in pcts if p >= watch),
+        },
+        "released": released,
+    }
+
+
 def _row_user_id(row: Dict[str, Any]) -> Optional[int]:
     user = row.get("User")
     if isinstance(user, dict):
@@ -380,6 +437,7 @@ _SECTION_ERRORS = {
     "activities": "No se pudieron contar las actividades",
     "gradingBacklog": "No se pudo leer el estado de calificación de las tareas",
     "risk": "No se pudo calcular el riesgo de los estudiantes",
+    "finalGrade": "No se pudo leer la calificación final calculada",
 }
 _STATUS_RE = re.compile(r"error (\d{3})", re.IGNORECASE)
 
@@ -563,6 +621,43 @@ async def _sec_risk(src, ou: int, shared: _Shared, now: datetime):
     return risk_from_overview(await src.overview(ou) or {})
 
 
+async def _sec_final_grade(src, ou: int, shared: _Shared, now: datetime):
+    classlist_t = shared.get("classlist", lambda: src.classlist(ou))
+    try:
+        rows = _rows(await src.final_grade_values(ou))
+    except Exception as e:
+        if _http_status_of(e) == 404:
+            # Curso sin ítem de calificación final: no es un error (y así el
+            # resumen se puede guardar).
+            return {"available": False}
+        raise
+    try:
+        student_ids = student_ids_from_classlist(_rows(await classlist_t))
+    except Exception:
+        student_ids = set()
+    if student_ids and not any(grade_pct(r) is not None for r in rows):
+        # La lista puede venir vacía cuando el curso publica la final ajustada
+        # (o no la publica): se pide la CALCULADA de cada estudiante.
+        rows = await _final_calculated_per_student(src, ou, student_ids)
+    return summarize_final_grades(rows, student_ids)
+
+
+async def _final_calculated_per_student(src, ou: int, student_ids: set) -> List[Dict[str, Any]]:
+    sem = asyncio.Semaphore(VALUES_CONCURRENCY)
+
+    async def one(uid: int):
+        async with sem:
+            try:
+                gv = await src.final_calculated_grade(ou, uid)
+            except Exception as e:  # noqa: BLE001 — sin nota para ese estudiante
+                if _http_status_of(e) in (401, 403):
+                    raise
+                gv = None
+            return {"User": {"Identifier": str(uid)}, "GradeValue": gv or None}
+
+    return list(await asyncio.gather(*(one(uid) for uid in sorted(student_ids))))
+
+
 SECTIONS: Tuple[Tuple[str, Callable[..., Awaitable[Any]]], ...] = (
     ("teachers", _sec_teachers),
     ("gradeReporting", _sec_grade_reporting),
@@ -570,6 +665,7 @@ SECTIONS: Tuple[Tuple[str, Callable[..., Awaitable[Any]]], ...] = (
     ("activities", _sec_activities),
     ("gradingBacklog", _sec_grading_backlog),
     ("risk", _sec_risk),
+    ("finalGrade", _sec_final_grade),
 )
 
 
@@ -820,6 +916,12 @@ class BrightspaceSummarySource:
 
     async def discussion_forums(self, ou: int):
         return await self.bs.list_discussion_forums(ou)
+
+    async def final_grade_values(self, ou: int):
+        return await self.bs.list_final_grade_values(ou)
+
+    async def final_calculated_grade(self, ou: int, user_id: int):
+        return await self.bs.get_final_calculated_grade(ou, user_id)
 
     async def grading_status(self, ou: int):
         from app.services.brightspace.dropbox import course_grading_status

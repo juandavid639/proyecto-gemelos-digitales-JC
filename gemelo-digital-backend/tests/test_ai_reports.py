@@ -138,6 +138,11 @@ def test_fila_de_curso_para_el_informe_sin_nombres_de_estudiantes():
     }
     row = ai_reports.course_row({"name": "Finanzas", "code": "FIN"}, summary)
     assert row["enRiesgo"] == 2 and row["temasPublicados"] is None
+    assert row["notaFinalCalculada"] is None
+    summary["finalGrade"] = {"available": True, "avgPct": 71.0, "studentsWithGrade": 28, "studentsTotal": 30,
+                             "distribution": {"critico": 1, "observacion": 5, "solido": 22}, "released": 0}
+    final = ai_reports.course_row({"name": "Finanzas"}, summary)["notaFinalCalculada"]
+    assert final["promedioPct"] == 71.0 and final["estudiantesConNota"] == 28 and final["publicadas"] == 0
     assert row["cortes"] == [{"corte": 1, "estado": "vencido_sin_reporte", "pctConNota": 20}]
     text = json.dumps(row, ensure_ascii=False)
     assert "Ana" not in text and "px@cesa.edu.co" not in text

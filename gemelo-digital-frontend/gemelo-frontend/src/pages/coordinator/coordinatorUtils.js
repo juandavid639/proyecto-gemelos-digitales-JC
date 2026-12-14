@@ -147,6 +147,9 @@ export function courseMetrics(summary) {
   const corteList = Object.values(cortes).filter(Boolean);
   const content = sectionOk(summary.content) ? summary.content : null;
   const backlog = sectionOk(summary.gradingBacklog) ? summary.gradingBacklog : null;
+  // Calificación final calculada de Brightspace (null si el curso no la tiene o
+  // el resumen guardado es anterior a esta sección).
+  const final = sectionOk(summary.finalGrade) && summary.finalGrade.available ? summary.finalGrade : null;
   return {
     state: "ok",
     students,
@@ -164,8 +167,14 @@ export function courseMetrics(summary) {
     modules: content ? Number(content.modules || 0) : null,
     backlogPending: backlog ? Number(backlog.pending || 0) : null,
     backlogOldestDays: backlog?.oldestPendingDays ?? null,
+    finalAvailable: summary.finalGrade ? !!summary.finalGrade.available : null,
+    finalAvgPct: final?.avgPct ?? null,
+    finalWithGrade: final ? Number(final.studentsWithGrade || 0) : null,
+    finalTotal: final ? Number(final.studentsTotal || 0) : null,
+    finalReleased: final ? Number(final.released || 0) : null,
+    finalDistribution: final?.distribution || null,
     teachers: Array.isArray(summary.teachers) ? summary.teachers : [],
-    sectionErrors: ["teachers", "gradeReporting", "content", "activities", "gradingBacklog", "risk"]
+    sectionErrors: ["teachers", "gradeReporting", "content", "activities", "gradingBacklog", "risk", "finalGrade"]
       .filter((k) => sectionError(summary[k])),
   };
 }
@@ -348,6 +357,10 @@ export function computeKpis(courses, summaries) {
     students: ok.reduce((a, m) => a + (m.students || 0), 0),
     avgPct: weightedAverage(ok, "avgPct"),
     avgCoverage: weightedAverage(ok, "avgCoverage"),
+    finalAvgPct: weightedAverage(ok, "finalAvgPct", "finalWithGrade"),
+    finalWithGrade: ok.reduce((a, m) => a + (m.finalWithGrade || 0), 0),
+    finalReleased: ok.reduce((a, m) => a + (m.finalReleased || 0), 0),
+    finalCourses: ok.filter((m) => m.finalAvgPct != null).length,
   };
 }
 
@@ -430,13 +443,14 @@ export function buildProfessorCsv(professors) {
 export function buildCourseCsv(courses, summaries) {
   const headers = [
     "Curso", "Código", "Período", "Profesores", "Estudiantes", "Nota promedio (/10)",
+    "Nota final calculada (/10)", "Con nota final", "Notas finales publicadas",
     "Cobertura %", "En riesgo", "% en riesgo", "Corte 1", "Corte 2", "Corte 3",
     "Entregas por calificar", "Temas", "Estado",
   ];
   const rows = (courses || []).map((c) => {
     const m = courseMetrics(summaries?.[c.id] ?? summaries?.[String(c.id)]);
     if (m.state !== "ok") {
-      return [c.name || "", c.code || "", formatSemester(extractSemester(c)), "", "", "", "", "", "", "", "", "", "", "",
+      return [c.name || "", c.code || "", formatSemester(extractSemester(c)), "", "", "", "", "", "", "", "", "", "", "", "", "", "",
         m.state === "error" ? `Error: ${m.error}` : "Sin cargar"];
     }
     return [
@@ -444,6 +458,9 @@ export function buildCourseCsv(courses, summaries) {
       m.teachers.map((t) => t.name).join("; "),
       num(m.students),
       m.avgPct != null ? Number((m.avgPct / 10).toFixed(1)) : "",
+      m.finalAvgPct != null ? Number((m.finalAvgPct / 10).toFixed(1)) : "",
+      m.finalAvgPct != null ? `${m.finalWithGrade}/${m.finalTotal}` : "",
+      num(m.finalReleased),
       m.avgCoverage != null ? Math.round(m.avgCoverage) : "",
       num(m.atRiskCount),
       m.atRiskPct != null ? Math.round(m.atRiskPct) : "",

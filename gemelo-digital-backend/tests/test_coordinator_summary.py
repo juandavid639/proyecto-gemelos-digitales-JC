@@ -207,6 +207,14 @@ class FakeSource:
         self._hit("forums")
         return [{"ForumId": 1}]
 
+    async def final_grade_values(self, ou):
+        self._hit("final")
+        return [
+            {"User": {"Identifier": "1"}, "GradeValue": {"PointsNumerator": 8, "PointsDenominator": 10, "ReleasedDate": "2026-10-01T00:00:00Z", "GradeObjectName": "Calificación final calculada"}},
+            {"User": {"Identifier": "2"}, "GradeValue": {"PointsNumerator": 4, "PointsDenominator": 10}},
+            {"User": {"Identifier": "100"}, "GradeValue": {"PointsNumerator": 10, "PointsDenominator": 10}},  # profesor
+        ]
+
     async def grading_status(self, ou):
         self._hit("grading")
         return {"items": [{"ok": True, "pendingGrading": [{"id": "1", "submittedAt": "2026-09-28T12:00:00Z"}]}]}
@@ -322,6 +330,69 @@ class TestBuildSummary:
                 await asyncio.sleep(5)
         out = await cs.build_course_summary(Slow(), 1, now=NOW, section_timeout=0.05)
         assert "tiempo de espera" in out["content"]["error"]
+
+
+# ── Calificación final calculada ─────────────────────────────────────────────
+class TestFinalGrade:
+    def test_porcentaje_por_puntos_o_ponderado(self):
+        assert cs.grade_pct({"GradeValue": {"PointsNumerator": 7, "PointsDenominator": 10}}) == 70.0
+        assert cs.grade_pct({"WeightedNumerator": 45, "WeightedDenominator": 50}) == 90.0
+        assert cs.grade_pct({"GradeValue": None}) is None
+        assert cs.grade_pct({"GradeValue": {"PointsNumerator": 5, "PointsDenominator": 0}}) is None
+
+    def test_resumen_solo_estudiantes_con_distribucion(self):
+        rows = [
+            {"User": {"Identifier": "1"}, "GradeValue": {"PointsNumerator": 3, "PointsDenominator": 10, "ReleasedDate": "x", "GradeObjectName": "Final"}},
+            {"User": {"Identifier": "2"}, "GradeValue": {"PointsNumerator": 6, "PointsDenominator": 10}},
+            {"User": {"Identifier": "3"}, "GradeValue": {"PointsNumerator": 9, "PointsDenominator": 10}},
+            {"User": {"Identifier": "4"}, "GradeValue": None},
+            {"User": {"Identifier": "99"}, "GradeValue": {"PointsNumerator": 10, "PointsDenominator": 10}},  # no estudiante
+        ]
+        out = cs.summarize_final_grades(rows, {1, 2, 3, 4})
+        assert out["studentsTotal"] == 4 and out["studentsWithGrade"] == 3 and out["pctWithGrade"] == 75.0
+        assert out["avgPct"] == 60.0 and out["minPct"] == 30.0 and out["maxPct"] == 90.0
+        assert out["distribution"] == {"critico": 1, "observacion": 1, "solido": 1}
+        assert out["released"] == 1 and out["gradeObjectName"] == "Final" and out["available"] is True
+
+    async def test_seccion_en_el_resumen(self):
+        out = await cs.build_course_summary(FakeSource(), 1, now=NOW)
+        fg = out["finalGrade"]
+        assert fg["studentsTotal"] == 2 and fg["studentsWithGrade"] == 2 and fg["avgPct"] == 60.0
+        assert fg["released"] == 1
+
+    async def test_curso_sin_calificacion_final_no_es_error(self):
+        class SinFinal(FakeSource):
+            async def final_grade_values(self, ou):
+                raise RuntimeError("Brightspace error 404 en /grades/final/values/")
+
+        out = await cs.build_course_summary(SinFinal(), 1, now=NOW)
+        assert out["finalGrade"] == {"available": False}
+        assert not cs.summary_has_errors(out)
+
+    async def test_si_la_lista_viene_vacia_pide_la_calculada_por_estudiante(self):
+        class SoloPorEstudiante(FakeSource):
+            async def final_grade_values(self, ou):
+                return [{"User": {"Identifier": "1"}, "GradeValue": None}, {"User": {"Identifier": "2"}, "GradeValue": None}]
+
+            async def final_calculated_grade(self, ou, uid):
+                self._hit("final_calc")
+                if uid == 2:
+                    raise RuntimeError("Brightspace error 404")
+                return {"PointsNumerator": 9, "PointsDenominator": 10, "GradeObjectName": "Calificación final calculada"}
+
+        src = SoloPorEstudiante()
+        fg = (await cs.build_course_summary(src, 1, now=NOW))["finalGrade"]
+        assert src.calls["final_calc"] == 2
+        assert fg["studentsWithGrade"] == 1 and fg["avgPct"] == 90.0 and fg["studentsTotal"] == 2
+        assert fg["gradeObjectName"] == "Calificación final calculada"
+
+    async def test_fallo_de_permisos_es_error_de_seccion(self):
+        class SinPermiso(FakeSource):
+            async def final_grade_values(self, ou):
+                raise RuntimeError("Brightspace error 403 en /grades/final/values/")
+
+        out = await cs.build_course_summary(SinPermiso(), 1, now=NOW)
+        assert "sin permisos" in out["finalGrade"]["error"]
 
 
 # ── Caché ────────────────────────────────────────────────────────────────────

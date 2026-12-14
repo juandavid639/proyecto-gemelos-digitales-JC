@@ -95,6 +95,11 @@ export default function GlobalOverviewPanel({ semesters, userKey, isSuperAdmin, 
             <KpiCard label="Cursos con datos" value={`${fmtInt(shown.loaded)}/${fmtInt(shown.courses)}`} hint={shown.failed ? `${shown.failed} con error` : undefined} />
             <KpiCard label="Estudiantes" value={fmtInt(shown.students)} />
             <KpiCard label="Desempeño promedio" value={fmtPct(shown.avgPct)} hint={shown.avgCoverage != null ? `Cobertura ${fmtPct(shown.avgCoverage)}` : undefined} />
+            <KpiCard
+              label="Nota final calculada"
+              value={shown.finalAvgPct != null ? (shown.finalAvgPct / 10).toFixed(1) : "—"}
+              hint={shown.finalCourses ? `${fmtInt(shown.finalWithGrade)} estudiantes · ${fmtInt(shown.finalReleased)} publicadas` : "Sin datos todavía"}
+            />
             <KpiCard label="En riesgo" value={fmtInt(shown.atRiskUnique)} tone={shown.atRiskUnique > 0 ? "critical" : "ok"} hint="Estudiantes únicos" />
             <KpiCard label="Cortes publicados" value={fmtPct(shown.cortesPct)} tone={shown.cortesLate > 0 ? "watch" : undefined} hint={shown.cortesLate ? `${shown.cortesLate} vencido${shown.cortesLate !== 1 ? "s" : ""} sin reporte` : undefined} />
             <KpiCard label="Sin calificar" value={fmtInt(shown.backlog)} tone={shown.backlog > 0 ? "watch" : undefined} hint="Entregas pendientes" />

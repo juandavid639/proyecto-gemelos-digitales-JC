@@ -42,6 +42,7 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
   const acts = s.activities;
   const backlog = s.gradingBacklog;
   const risk = s.risk;
+  const final = s.finalGrade;
   const byPeriod = {};
   for (const c of (gr && !gr.error ? gr.cortes || [] : [])) byPeriod[c.period] = c;
 
@@ -186,6 +187,31 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
                   <Stat label="Días más antigua" value={backlog.oldestPendingDays} tone={backlog.oldestPendingDays > BACKLOG_ALERT_DAYS ? "critical" : undefined} />
                 </div>
               ) : null}
+            </Block>
+
+            <Block title="Calificación final calculada">
+              {sectionError(final) ? <SectionError message={sectionError(final)} /> : !final ? (
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>Sin dato todavía: actualiza el resumen del curso para leerla.</div>
+              ) : !final.available ? (
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>El curso no tiene calificación final configurada en Brightspace.</div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                    <Stat label="Promedio" value={final.avgPct != null ? (final.avgPct / 10).toFixed(1) : null} />
+                    <Stat label="Con nota final" value={`${final.studentsWithGrade}/${final.studentsTotal}`} />
+                    <Stat label="Mín. / máx." value={final.minPct != null ? `${(final.minPct / 10).toFixed(1)} / ${(final.maxPct / 10).toFixed(1)}` : null} />
+                    <Stat label="Publicadas" value={final.released} />
+                  </div>
+                  {final.distribution && (
+                    <div style={{ maxWidth: 240 }}>
+                      <RiskDistributionBar
+                        distribution={{ alto: final.distribution.critico, medio: final.distribution.observacion, bajo: final.distribution.solido }}
+                        width="100%"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
             </Block>
 
             <Block title="Estudiantes en riesgo">

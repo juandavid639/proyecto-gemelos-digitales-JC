@@ -46,6 +46,7 @@ Cómo leer los datos:
 - Umbrales de riesgo: desempeño por debajo de `thresholds.critical` es riesgo alto (crítico); por debajo de `thresholds.watch` es riesgo medio (observación); por encima, sólido.
 - "Cobertura" es el porcentaje del peso evaluativo del curso que ya tiene nota.
 - `resumenDocente` describe la actividad del profesor: reporte de notas por corte (estado "publicado", "parcial", "pendiente" o "vencido_sin_reporte"), contenido publicado, actividades creadas y entregas sin calificar.
+- `resumenDocente.finalGrade` es la "Calificación final calculada" de Brightspace para los estudiantes del curso: promedio (%), cuántos la tienen, mínimo y máximo, distribución crítico/observación/sólido y cuántas están publicadas (`released`). Si `available` es false, el curso no tiene calificación final configurada.
 - Una sección con "error" significa que ese dato no se pudo leer de Brightspace; no lo trates como cero.
 - Si `resumenDocente` trae "sinDatos", todavía no hay resumen de actividad docente guardado: dilo así y sugiere abrir el Panel de coordinación para generarlo.
 - Por privacidad, los estudiantes pueden aparecer con un alias como E-001. Escribe el alias exactamente así (el sistema lo cambia por el nombre real al mostrar tu respuesta) y nunca intentes adivinar el nombre.

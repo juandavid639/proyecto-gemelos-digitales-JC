@@ -8,6 +8,7 @@ const SORTS = [
   { value: "riesgo", label: "Mayor % en riesgo" },
   { value: "cortes", label: "Más cortes sin reportar" },
   { value: "nota", label: "Mejor nota primero" },
+  { value: "final", label: "Menor nota final primero" },
   { value: "nombre", label: "Nombre A-Z" },
 ];
 
@@ -26,6 +27,10 @@ export default function CoursesTab({ courses, summaries, onOpenCourse, onRetry, 
     list.sort((a, b) => {
       if (sortBy === "nombre") return String(a.c.name || "").localeCompare(String(b.c.name || ""), "es");
       if (sortBy === "nota") return v(b, "avgPct") - v(a, "avgPct");
+      if (sortBy === "final") {
+        const f = (x) => (x.m.state === "ok" && x.m.finalAvgPct != null ? x.m.finalAvgPct : 999);
+        return f(a) - f(b);
+      }
       if (sortBy === "cortes") {
         const pend = (x) => (x.m.state === "ok" ? x.m.cortesTotal - x.m.cortesPublished + x.m.cortesLate : -1);
         return pend(b) - pend(a);
@@ -64,6 +69,7 @@ export default function CoursesTab({ courses, summaries, onOpenCourse, onRetry, 
               <th scope="col" style={thStyle}>Profesores</th>
               <th scope="col" style={{ ...thStyle, textAlign: "right" }}>Estudiantes</th>
               <th scope="col" style={{ ...thStyle, textAlign: "right" }}>Nota prom.</th>
+              <th scope="col" style={{ ...thStyle, textAlign: "right" }} title="Calificación final calculada de Brightspace">Nota final</th>
               <th scope="col" style={{ ...thStyle, textAlign: "right" }}>Cobertura</th>
               <th scope="col" style={{ ...thStyle, textAlign: "right" }}>En riesgo</th>
               <th scope="col" style={thStyle}>Cortes</th>
@@ -71,7 +77,7 @@ export default function CoursesTab({ courses, summaries, onOpenCourse, onRetry, 
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={7} style={{ padding: 40, textAlign: "center", color: "var(--muted)", fontSize: 13 }}>Sin cursos con estos filtros.</td></tr>
+              <tr><td colSpan={8} style={{ padding: 40, textAlign: "center", color: "var(--muted)", fontSize: 13 }}>Sin cursos con estos filtros.</td></tr>
             )}
             {rows.map(({ c, m }) => {
               const sem = extractSemester(c);
@@ -89,10 +95,10 @@ export default function CoursesTab({ courses, summaries, onOpenCourse, onRetry, 
                     </div>
                   </td>
                   {m.state === "loading" && (
-                    <td colSpan={6} style={{ ...tdStyle, color: "var(--muted)" }}>Cargando…</td>
+                    <td colSpan={7} style={{ ...tdStyle, color: "var(--muted)" }}>Cargando…</td>
                   )}
                   {m.state === "error" && (
-                    <td colSpan={6} style={tdStyle}>
+                    <td colSpan={7} style={tdStyle}>
                       <span style={{ color: "var(--critical-fg)", fontWeight: 700 }}>⚠ {m.error}</span>
                       <button type="button" className="btn" onClick={() => onRetry([c.id])} style={{ marginLeft: 10, padding: "3px 10px", fontSize: 11 }}>
                         Reintentar
@@ -107,6 +113,12 @@ export default function CoursesTab({ courses, summaries, onOpenCourse, onRetry, 
                       <td style={{ ...tdStyle, textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 700 }}>{m.students ?? "—"}</td>
                       <td style={{ ...tdStyle, textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 900, fontSize: 14, color: pctColor(m.avgPct) }}>
                         {m.avgPct != null ? (m.avgPct / 10).toFixed(1) : "—"}
+                      </td>
+                      <td
+                        style={{ ...tdStyle, textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 900, fontSize: 14, color: pctColor(m.finalAvgPct) }}
+                        title={m.finalAvgPct != null ? `${m.finalWithGrade}/${m.finalTotal} con nota final · ${m.finalReleased} publicadas` : m.finalAvailable === false ? "El curso no tiene calificación final" : "Sin dato (actualiza el resumen)"}
+                      >
+                        {m.finalAvgPct != null ? (m.finalAvgPct / 10).toFixed(1) : "—"}
                       </td>
                       <td style={{ ...tdStyle, textAlign: "right", fontFamily: "var(--font-mono)" }}>
                         {m.avgCoverage != null ? `${Math.round(m.avgCoverage)}%` : "—"}

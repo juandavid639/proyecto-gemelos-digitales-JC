@@ -423,11 +423,30 @@ class BrightspaceClient:
         GradeValue: {...} | null}. Soporta las dos formas de paginación de
         Brightspace: ObjectListPage (Objects + Next) y PagedResultSet
         (Items + PagingInfo.Bookmark)."""
-        url: Optional[str] = (
+        url = (
             f"{self.base_url}/d2l/api/le/{self.grade_version}/{orgUnitId}"
             f"/grades/{int(gradeObjectId)}/values/"
         )
-        params: Optional[Dict[str, Any]] = None
+        return await self._paged_user_grade_values(url, None, max_pages)
+
+    async def list_final_grade_values(self, orgUnitId: int, max_pages: int = 50) -> List[Dict[str, Any]]:
+        """Calificación final calculada de TODOS los usuarios del curso:
+        GET /d2l/api/le/(v)/(ou)/grades/final/values/ (paginado, 200 por
+        página). Filas UserGradeValue: {User, GradeValue | null}. Brightspace
+        responde 404 si el curso no tiene ítem de calificación final."""
+        url = f"{self.base_url}/d2l/api/le/{self.grade_version}/{orgUnitId}/grades/final/values/"
+        return await self._paged_user_grade_values(url, {"pageSize": 200}, max_pages)
+
+    async def get_final_calculated_grade(self, orgUnitId: int, userId: int) -> Dict[str, Any]:
+        """Calificación final CALCULADA de un usuario (aunque el curso publique
+        la ajustada): GET /d2l/api/le/(v)/(ou)/grades/final/values/(userId)?gradeType=calculated."""
+        url = f"{self.base_url}/d2l/api/le/{self.grade_version}/{orgUnitId}/grades/final/values/{int(userId)}"
+        data = await self._request_json("GET", url, params={"gradeType": "calculated"})
+        return data if isinstance(data, dict) else {}
+
+    async def _paged_user_grade_values(
+        self, url: Optional[str], params: Optional[Dict[str, Any]], max_pages: int
+    ) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         for _ in range(max_pages):
             if not url:

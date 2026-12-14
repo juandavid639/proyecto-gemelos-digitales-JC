@@ -178,7 +178,8 @@ describe("CSV builders", () => {
     expect(rows[0][2]).toBe("2026-I");
     expect(rows[0][3]).toBe("Ana Pérez; Beto Ruiz");
     expect(rows[0][5]).toBe(7);
-    expect(rows[0][10]).toBe("Parcial (40%)");
+    expect(rows[0][headers.indexOf("Corte 2")]).toBe("Parcial (40%)");
+    expect(rows[0][headers.indexOf("Nota final calculada (/10)")]).toBe("");
     expect(rows[1][rows[1].length - 1]).toBe("Error: Sin permiso para ver este curso");
   });
 
@@ -203,5 +204,32 @@ describe("semestres reales de Brightspace", () => {
     expect(pickDefaultSemester(sems).id).toBe(45558);
     expect(pickDefaultSemester([{ id: 1, name: "202650 CESA FOR LIFE" }]).id).toBe(1);
     expect(pickDefaultSemester([])).toBeNull();
+  });
+});
+
+describe("calificación final calculada", () => {
+  const base = { teachers: [], risk: { studentsCount: 10, studentsAtRisk: [] } };
+  it("courseMetrics expone la nota final y distingue cursos sin ella", async () => {
+    const { courseMetrics, computeKpis } = await import("./coordinatorUtils");
+    const m = courseMetrics({ ...base, finalGrade: { available: true, avgPct: 72, studentsWithGrade: 9, studentsTotal: 10, released: 4 } });
+    expect(m.finalAvgPct).toBe(72);
+    expect(m.finalWithGrade).toBe(9);
+    expect(m.finalReleased).toBe(4);
+    const sin = courseMetrics({ ...base, finalGrade: { available: false } });
+    expect(sin.finalAvailable).toBe(false);
+    expect(sin.finalAvgPct).toBeNull();
+    const viejo = courseMetrics(base);
+    expect(viejo.finalAvailable).toBeNull();
+
+    const courses = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    const k = computeKpis(courses, {
+      1: { ...base, finalGrade: { available: true, avgPct: 80, studentsWithGrade: 30, studentsTotal: 30, released: 30 } },
+      2: { ...base, finalGrade: { available: true, avgPct: 50, studentsWithGrade: 10, studentsTotal: 12, released: 0 } },
+      3: { ...base, finalGrade: { available: false } },
+    });
+    expect(k.finalAvgPct).toBeCloseTo(72.5);  // ponderado por estudiantes con nota
+    expect(k.finalWithGrade).toBe(40);
+    expect(k.finalReleased).toBe(30);
+    expect(k.finalCourses).toBe(2);
   });
 });

@@ -423,6 +423,12 @@ export default function CoordinatorDashboard({ onClose }) {
                 hint={`${kpis.cortesPublished}/${kpis.cortesTotal} publicados (≥90% con nota)${kpis.cortesLate ? ` · ${kpis.cortesLate} vencidos` : ""}`}
                 tone={kpis.cortesLate > 0 ? "critical" : kpis.cortesPct != null && kpis.cortesPct >= 90 ? "ok" : undefined}
               />
+              <KpiCard
+                label="Nota final calculada"
+                value={kpis.finalAvgPct != null ? (kpis.finalAvgPct / 10).toFixed(1) : "—"}
+                hint={kpis.finalCourses ? `${kpis.finalWithGrade} estudiantes en ${kpis.finalCourses} cursos · ${kpis.finalReleased} publicadas` : "Sin datos (actualiza los resúmenes)"}
+                tone={kpis.finalAvgPct == null ? undefined : kpis.finalAvgPct < 50 ? "critical" : kpis.finalAvgPct < 70 ? "watch" : "ok"}
+              />
               <KpiCard label="Entregas por calificar" value={kpis.backlog} tone={kpis.backlog > 0 ? "watch" : undefined} />
               <KpiCard
                 label="Estudiantes en riesgo"
