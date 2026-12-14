@@ -13,7 +13,8 @@ import SavedQueryBanner from "./coordinator/SavedQueryBanner";
 import AiReportPanel from "./coordinator/AiReportPanel";
 import { KpiCard, LoadProgress, TabBar } from "./coordinator/parts";
 import {
-  fetchSemesterCourses, useCoordinatorCatalog, useCoordinatorSemesters, useCoordinatorSummaries,
+  fetchSemesterCourses, fetchSemesterOverview, splitStored,
+  useCoordinatorCatalog, useCoordinatorSemesters, useCoordinatorSummaries,
 } from "./coordinator/useCoordinatorData";
 import {
   aggregateProfessors, buildCourseCsv, buildProfessorCsv, buildRiskCsv,
@@ -73,6 +74,7 @@ export default function CoordinatorDashboard({ onClose }) {
   // {savedAt} cuando la vista viene de la consulta guardada (muestra el aviso).
   const [savedInfo, setSavedInfo] = useState(null);
   const pendingQueryRef = useRef(null);  // filtros de `pendingLarge`
+  const pendingStoredRef = useRef({});   // estado guardado en el servidor de `pendingLarge`
   const userActedRef = useRef(false);    // ya buscó: no restaurar encima
   const persistedRef = useRef(null);     // {courses, summaries} ya guardados
   const pendingSaveRef = useRef(null);   // datos por guardar
@@ -190,16 +192,21 @@ export default function CoordinatorDashboard({ onClose }) {
     };
   }, [flushSave]);
 
-  const startAnalysis = useCallback((list, query) => {
+  // Muestra de inmediato lo que el servidor ya tiene guardado y solo analiza
+  // en Brightspace los cursos que todavía no tienen resumen.
+  const startAnalysis = useCallback((list, query, stored = {}) => {
     userActedRef.current = true;
     setPendingLarge(null);
     pendingQueryRef.current = null;
+    pendingStoredRef.current = {};
     setSavedInfo(null);
     setActiveQuery(query);
     setHasSearched(true);
     setLoadedCourses(list);
-    load(list.map((c) => c.id));
-  }, [load]);
+    const { ready, missing } = splitStored(list, stored);
+    hydrate(ready);
+    if (missing.length) load(missing, { reset: false });
+  }, [load, hydrate]);
 
   const handleSearch = async () => {
     userActedRef.current = true;
@@ -207,10 +214,19 @@ export default function CoordinatorDashboard({ onClose }) {
     setPendingLarge(null);
     const query = { semester, semesterLabel: semesterLabelFor(semester), category, search };
     let relevant;
+    let stored = {};
     if (isBsSemester) {
       setSemesterCoursesLoading(true);
       try {
-        relevant = filterCourses(await fetchSemesterCourses(semester), { category, search });
+        let items;
+        try {
+          ({ items, summaries: stored } = await fetchSemesterOverview(semester));
+        } catch (e) {
+          if (e?.status === 401) throw e;
+          items = await fetchSemesterCourses(semester);  // backend sin /overview
+          stored = {};
+        }
+        relevant = filterCourses(items, { category, search });
       } catch (e) {
         setSemesterError(e?.status === 401 ? "Sesión expirada" : "No se pudieron cargar los cursos del período");
         setSemesterCoursesLoading(false);
@@ -220,16 +236,17 @@ export default function CoordinatorDashboard({ onClose }) {
     } else {
       relevant = filterCourses(catalog, catalogFilters);
     }
-    if (relevant.length > AUTO_ANALYZE_LIMIT) {
+    if (splitStored(relevant, stored).missing.length > AUTO_ANALYZE_LIMIT) {
       reset();
       setHasSearched(false);
       setLoadedCourses([]);
       setSavedInfo(null);
       pendingQueryRef.current = query;
+      pendingStoredRef.current = stored;
       setPendingLarge(relevant);
       return;
     }
-    startAnalysis(relevant, query);
+    startAnalysis(relevant, query, stored);
   };
 
   // Descarta la consulta guardada y vuelve al estado vacío.
@@ -360,11 +377,12 @@ export default function CoordinatorDashboard({ onClose }) {
             background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-fg)",
           }}>
             <div style={{ flex: "1 1 320px", fontSize: 13, lineHeight: 1.5 }}>
-              <strong>{pendingLarge.length} cursos</strong> coinciden con la búsqueda. Analizarlos todos puede tardar
-              muchos minutos; acota con el nombre (programa, asignatura) o la categoría y vuelve a buscar.
+              <strong>{pendingLarge.length} cursos</strong> coinciden con la búsqueda y{" "}
+              <strong>{splitStored(pendingLarge, pendingStoredRef.current).missing.length}</strong> todavía no tienen datos guardados.
+              Analizarlos puede tardar muchos minutos; acota con el nombre (programa, asignatura) o la categoría y vuelve a buscar.
             </div>
-            <button type="button" className="btn" onClick={() => startAnalysis(pendingLarge, pendingQueryRef.current)} style={{ padding: "8px 14px" }}>
-              Analizar los {pendingLarge.length} de todas formas
+            <button type="button" className="btn" onClick={() => startAnalysis(pendingLarge, pendingQueryRef.current, pendingStoredRef.current)} style={{ padding: "8px 14px" }}>
+              Analizar los faltantes de todas formas
             </button>
           </div>
         )}

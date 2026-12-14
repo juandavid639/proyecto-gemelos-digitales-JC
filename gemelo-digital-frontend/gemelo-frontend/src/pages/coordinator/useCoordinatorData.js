@@ -62,6 +62,32 @@ export async function fetchSemesterCourses(semesterId) {
   return Array.isArray(data?.items) ? data.items : [];
 }
 
+/**
+ * Cursos del semestre + último estado guardado en el servidor, en una sola
+ * llamada (sin recalcular en Brightspace). Los cursos sin resumen guardado
+ * vienen como {pending: true}.
+ */
+export async function fetchSemesterOverview(semesterId) {
+  const data = await apiGet(`/gemelo/coordinator/overview?semesterId=${encodeURIComponent(semesterId)}`);
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    summaries: data?.summaries && typeof data.summaries === "object" ? data.summaries : {},
+  };
+}
+
+/** Separa lo guardado (listo para mostrar) de los ids que falta analizar. */
+export function splitStored(courses, stored) {
+  const ready = {};
+  const missing = [];
+  for (const c of courses || []) {
+    const id = String(c.id);
+    const s = stored?.[id];
+    if (s && !s.pending && !s.error) ready[id] = s;
+    else missing.push(id);
+  }
+  return { ready, missing };
+}
+
 function errorMessage(e) {
   const st = e?.status;
   if (st === 429) return "Demasiadas solicitudes; intenta de nuevo en un minuto";

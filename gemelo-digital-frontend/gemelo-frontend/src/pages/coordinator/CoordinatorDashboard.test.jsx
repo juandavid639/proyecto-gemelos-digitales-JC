@@ -106,6 +106,25 @@ describe("CoordinatorDashboard", { timeout: 30_000 }, () => {
     expect(sessionStorage.getItem("gemelo_pending_org")).toBe("100");
   });
 
+  it("usa el estado guardado en el servidor y solo analiza los cursos faltantes", async () => {
+    const stored = Object.fromEntries(CATALOG.map((c, i) => [
+      String(c.id), i < 10 ? summaryFor(c.id) : { orgUnitId: c.id, pending: true },
+    ]));
+    apiGet.mockImplementation(async (path) => (String(path).startsWith("/gemelo/coordinator/overview")
+      ? { items: CATALOG, summaries: stored }
+      : { items: CATALOG }));
+    const user = userEvent.setup();
+    renderPage();
+    const buscar = await screen.findByRole("button", { name: "Buscar cursos" });
+    await waitFor(() => expect(buscar).not.toBeDisabled());
+    await user.click(buscar);
+
+    await screen.findByRole("heading", { name: "Ana Pérez" });
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    // 110 y 111 no tienen resumen guardado; 105 guardó un error y se reintenta.
+    expect(apiPost.mock.calls[0][1].orgUnitIds).toEqual([105, 110, 111]);
+  });
+
   it("marca con error los cursos de un bloque que falla", async () => {
     apiPost.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }));
     const user = userEvent.setup();
