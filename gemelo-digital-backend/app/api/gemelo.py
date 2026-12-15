@@ -615,14 +615,22 @@ async def gemelo_course_students(
             ]
             # Pasamos raw_course (el objeto original), no course_dict,
             # porque compute_students_gradebook_metrics ya llama _as_dict internamente
-            metrics_by_user = await svc.compute_students_gradebook_metrics(
-                orgUnitId, student_ids, raw_course
+            metrics_by_user, finals = await asyncio.gather(
+                svc.compute_students_gradebook_metrics(orgUnitId, student_ids, raw_course),
+                svc.final_grades_by_user(orgUnitId, student_ids),
             )
+            # La "Nota" del listado es la Calificación final calculada de
+            # Brightspace; currentPerformancePct queda como "promedio de lo
+            # calificado" (cálculo propio).
+            course_brief["finalGradeAvailable"] = finals is not None
 
             enriched = []
             for s in items:
                 uid = int(s["userId"])
-                m = metrics_by_user.get(uid, {})
+                m = dict(metrics_by_user.get(uid, {}))
+                fg = (finals or {}).get(uid) or {}
+                m["finalGradePct"] = None if fg.get("pct") is None else round(float(fg["pct"]), 1)
+                m["finalGradeReleased"] = bool(fg.get("released"))
                 enriched.append({**s, "summary": m, "gradebook": m})
             items = enriched
 

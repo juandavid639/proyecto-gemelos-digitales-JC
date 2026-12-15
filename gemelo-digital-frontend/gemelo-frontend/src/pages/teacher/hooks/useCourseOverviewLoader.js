@@ -124,6 +124,8 @@ export function useCourseOverviewLoader({
             isLoading: true,
             risk: "cargando",
             globalPct: null,
+            finalGradePct: null,
+            finalGradeReleased: false,
             currentPerformancePct: null,
             coveragePct: null,
             coverageCountText: null,
@@ -170,9 +172,12 @@ export function useCourseOverviewLoader({
               displayName: s.displayName ?? s.DisplayName ?? "—",
               roleName: s.roleName ?? "—",
               isLoading: false,
-              // Riesgo siempre desde nota del gradebook (no del campo risk del backend que puede ser de RA)
-              risk: computeRiskFromPct(sum?.currentPerformancePct ?? null),
+              // Riesgo desde la Calificación final calculada de Brightspace; si el
+              // curso no la tiene, desde el promedio de lo calificado (nunca de RA).
+              risk: computeRiskFromPct(sum?.finalGradePct ?? sum?.currentPerformancePct ?? null),
               globalPct: sum?.globalPct ?? null,
+              finalGradePct: sum?.finalGradePct ?? null,
+              finalGradeReleased: Boolean(sum?.finalGradeReleased),
               currentPerformancePct: sum?.currentPerformancePct ?? null,
               coveragePct: sum?.coveragePct ?? null,
               gradedItemsCount,
@@ -219,12 +224,15 @@ export function useCourseOverviewLoader({
                   merged.route = suggestRouteForStudent(merged, thr);
                   return merged;
                 }
-                const perf = ar.currentPerformancePct ?? null;
+                // Las métricas de /students (recién calculadas) mandan; el resumen
+                // del curso solo completa lo que falte (puede venir de un cálculo
+                // anterior guardado).
+                const perf = row.currentPerformancePct ?? ar.currentPerformancePct ?? null;
                 const merged = {
                   ...row,
                   currentPerformancePct: perf,
-                  coveragePct: ar.coveragePct ?? row.coveragePct,
-                  risk: computeRiskFromPct(perf),
+                  coveragePct: row.coveragePct ?? ar.coveragePct ?? null,
+                  risk: computeRiskFromPct(row.finalGradePct ?? perf),
                   notSubmittedWeightPct: Number(ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
                   overdueWeightPct:      Number(ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
                   pendingSubmittedWeightPct: Number(ar.pendingUngradedWeightPct ?? ar.pendingSubmittedWeightPct ?? 0),

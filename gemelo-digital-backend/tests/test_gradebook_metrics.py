@@ -166,3 +166,76 @@ async def test_items_corte_excluidos_de_las_metricas_masivas():
     m = (await _Svc(bs).compute_students_gradebook_metrics(10, [101], None))[101]
     assert m["totalItemsCount"] == 1
     assert m["currentPerformancePct"] == 100.0
+
+
+#|---------- Promedio de lo calificado y nota final (curso 46555) ----------|
+from app.services.grade_filters import averaged_item_ids  # noqa: E402
+
+# Libro por fórmulas como el de 46555: ítems a mano, subtotales de fórmula,
+# bono de 0.2 puntos y el total de corte; todos con Weight 10.
+LIBRO_FORMULAS = [
+    {"Id": 1, "Name": "Primer parcial: teoría", "GradeType": "Numeric", "Weight": 10},
+    {"Id": 2, "Name": "Primer parcial: práctica", "GradeType": "Numeric", "Weight": 10},
+    {"Id": 3, "Name": "Primer parcial- 0.2", "GradeType": "Formula", "Weight": 10},
+    {"Id": 4, "Name": "Bono primer corte", "GradeType": "Numeric", "Weight": 10, "MaxPoints": 0.2},
+    {"Id": 5, "Name": "Corte 1 - 0.30 (Final)", "GradeType": "Formula", "Weight": 10},
+]
+
+
+def test_promedio_sin_subtotales_de_formula_ni_bonos():
+    assert averaged_item_ids(LIBRO_FORMULAS) == {1, 2}
+
+
+def test_libro_solo_de_formulas_conserva_sus_items():
+    solo = [{"Id": 1, "Name": "Nota 1", "GradeType": "Formula"}, {"Id": 2, "Name": "Nota 2", "GradeType": "Calculated"}]
+    assert averaged_item_ids(solo) == {1, 2}
+
+
+def _val(gid, num, den):
+    return {"GradeObjectIdentifier": str(gid), "PointsNumerator": num, "PointsDenominator": den}
+
+
+async def test_bono_y_subtotal_ya_no_inflan_el_promedio():
+    vals = {7: [_val(1, 6, 10), _val(2, 4, 10), _val(3, 1, 2), _val(4, 0.2, 0.2), _val(5, 5, 10)]}
+    out = await _Svc(FakeBS(LIBRO_FORMULAS, vals)).compute_students_gradebook_metrics(1, [7], {})
+    # Solo teoría (60 %) y práctica (40 %): antes el bono contaba 100 % y el subtotal 50 %.
+    assert out[7]["currentPerformancePct"] == 50.0
+    assert out[7]["totalItemsCount"] == 2
+
+
+class FinalBS(FakeBS):
+    def __init__(self, rows=None, per_user=None, fail=None):
+        super().__init__([], {})
+        self.rows, self.per_user, self.fail = rows or [], per_user or {}, fail
+
+    async def list_final_grade_values(self, ou):
+        if self.fail:
+            raise self.fail
+        return self.rows
+
+    async def get_final_calculated_grade(self, ou, uid):
+        return self.per_user.get(uid) or {}
+
+
+def _final_row(uid, num, released=False):
+    gv = {"PointsNumerator": num, "PointsDenominator": 100}
+    if released:
+        gv["ReleasedDate"] = "2026-12-01T00:00:00.000Z"
+    return {"User": {"Identifier": str(uid)}, "GradeValue": gv}
+
+
+async def test_nota_final_por_estudiante():
+    bs = FinalBS(rows=[_final_row(7, 38.1, released=True), _final_row(8, 77.4), _final_row(99, 50)])
+    out = await _Svc(bs).final_grades_by_user(1, [7, 8])
+    assert out == {7: {"pct": 38.1, "released": True}, 8: {"pct": 77.4, "released": False}}
+
+
+async def test_nota_final_cae_a_la_calculada_por_estudiante():
+    bs = FinalBS(rows=[{"User": {"Identifier": "7"}, "GradeValue": None}],
+                 per_user={7: {"PointsNumerator": 6.74, "PointsDenominator": 10}})
+    out = await _Svc(bs).final_grades_by_user(1, [7])
+    assert out[7]["pct"] == pytest.approx(67.4)
+
+
+async def test_curso_sin_nota_final_devuelve_none():
+    assert await _Svc(FinalBS(fail=RuntimeError("404"))).final_grades_by_user(1, [7]) is None

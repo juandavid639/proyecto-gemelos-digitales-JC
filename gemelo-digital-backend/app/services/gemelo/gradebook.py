@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.common_utils import _parse_iso_dt, _as_dict
-from app.services.grade_filters import _is_graded_value
+from app.services.grade_filters import _is_graded_value, averaged_item_ids
 from app.services.risk_utils import weighted_avg
 from app.services.text_utils import _is_corte_item
 
@@ -42,6 +42,57 @@ class GradebookMixin:
         except Exception:
             pass
         return None
+
+    async def final_grades_by_user(
+        self, orgUnitId: int, student_ids: List[int]
+    ) -> Optional[Dict[int, Dict[str, Any]]]:
+        """Calificación final calculada de Brightspace por estudiante:
+        {userId: {"pct": 0-100 | None, "released": bool}}. None si el curso no
+        tiene ítem de calificación final (404) o no se pudo leer."""
+        from app.services.coordinator_summary import grade_pct
+
+        list_fn = getattr(self.bs, "list_final_grade_values", None)
+        one_fn = getattr(self.bs, "get_final_calculated_grade", None)
+        if not callable(list_fn):
+            return None
+        wanted = {int(u) for u in student_ids}
+        try:
+            rows = await _get_course_data_cached(
+                "final_grade_values", orgUnitId, lambda: list_fn(orgUnitId)
+            )
+        except Exception as e:  # noqa: BLE001 — 404: curso sin calificación final
+            logger.info("final grades ou=%s no disponibles: %s", orgUnitId, str(e)[:120])
+            return None
+
+        out: Dict[int, Dict[str, Any]] = {}
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            try:
+                uid = int((r.get("User") or {}).get("Identifier"))
+            except (TypeError, ValueError):
+                continue
+            if uid not in wanted:
+                continue
+            gv = r.get("GradeValue") if isinstance(r.get("GradeValue"), dict) else None
+            out[uid] = {"pct": grade_pct(r), "released": bool(gv and gv.get("ReleasedDate"))}
+
+        # La lista viene vacía cuando el curso publica la final ajustada (o no
+        # la publica): se pide la CALCULADA de cada estudiante.
+        if callable(one_fn) and not any(v["pct"] is not None for v in out.values()):
+            sem = asyncio.Semaphore(8)
+
+            async def one(uid: int):
+                async with sem:
+                    try:
+                        gv = await one_fn(orgUnitId, uid)
+                    except Exception:  # noqa: BLE001 — sin nota para ese estudiante
+                        gv = None
+                return uid, gv
+
+            for uid, gv in await asyncio.gather(*(one(u) for u in sorted(wanted))):
+                out[uid] = {"pct": grade_pct(gv or {}), "released": bool(gv and gv.get("ReleasedDate"))}
+        return out
 
     async def compute_students_gradebook_metrics(
         self,
@@ -96,6 +147,9 @@ class GradebookMixin:
         # en el gemelo por estudiante (student_twin), no cuentan en promedios ni
         # cobertura para no sumar dos veces las notas de sus componentes.
         items_in_scope = [it for it in items_in_scope if not _is_corte_item(it.get("Name"))]
+        # Sin bonos ni subtotales de fórmula (ver averaged_item_ids).
+        _averaged = averaged_item_ids(items_in_scope)
+        items_in_scope = [it for it in items_in_scope if int(it["Id"]) in _averaged]
 
         total_items_count = len(items_in_scope)
 

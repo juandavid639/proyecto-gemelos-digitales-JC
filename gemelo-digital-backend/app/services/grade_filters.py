@@ -69,6 +69,42 @@ def _is_grade_zero(points_num: Any, displayed: Any) -> bool:
     return disp in {"0%", "0.0%", "0"}
 
 
+#|---------- Ítems que cuentan en el promedio de lo calificado ----------|
+_SUBTOTAL_TYPES = {"formula", "calculated"}
+
+
+def averaged_item_ids(items: Any) -> set:
+    """Ids de los ítems del libro que cuentan en el promedio y la cobertura.
+
+    Fuera quedan (además de los totales de corte, que filtra el llamador):
+    - Bonos ("Bono primer corte", IsBonus): suman décimas sobre la nota; con
+      su máximo de 0.2 puntos contaban como un 100 %.
+    - Ítems excluidos del cálculo de la nota final en Brightspace.
+    - Subtotales de fórmula/calculados ("Primer parcial- 0.2"), cuando el
+      libro también tiene ítems calificados a mano: si no, cada nota contaba
+      dos veces (el componente y su subtotal). Un libro hecho SOLO de
+      fórmulas los conserva para no quedarse sin datos.
+    """
+    rows = [it for it in (items or []) if isinstance(it, dict) and it.get("Id") is not None]
+
+    def _bonus(it: Dict[str, Any]) -> bool:
+        return bool(it.get("IsBonus")) or "bono" in str(it.get("Name") or "").lower().split()
+
+    base = [
+        it for it in rows
+        if not _bonus(it) and not it.get("ExcludeFromFinalGradeCalculation")
+    ]
+    manual = [it for it in base if str(it.get("GradeType") or "").lower() not in _SUBTOTAL_TYPES]
+    chosen = manual or base
+    out = set()
+    for it in chosen:
+        try:
+            out.add(int(it["Id"]))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 #|---------- Variante de _is_graded_value usando solo points_num/points_den ----------|
 def _is_graded(points_num: Any, points_den: Any) -> bool:
     """

@@ -347,11 +347,12 @@ export function StudentsTab({
                   const selected = studentRows.filter(s => selectedStudentIds.has(s.userId));
                   downloadCsv(
                     `estudiantes_${orgUnitId}_${Date.now()}.csv`,
-                    ["ID", "Nombre", "Email", "Nota", "Cobertura", "Riesgo"],
+                    ["ID", "Nombre", "Email", "Nota final", "Promedio calificado", "Cobertura", "Riesgo"],
                     selected.map(s => [
                       s.userId,
                       s.displayName || "",
                       s.email || "",
+                      s.finalGradePct != null ? (s.finalGradePct / 10).toFixed(1) : "",
                       s.currentPerformancePct != null ? (s.currentPerformancePct / 10).toFixed(1) : "",
                       s.coveragePct != null ? s.coveragePct.toFixed(1) + "%" : "",
                       s.risk || "",
@@ -452,11 +453,13 @@ export function StudentsTab({
                         letterSpacing: "0.05em",
                         color: "var(--muted)",
                       }}
+                      title="Promedio del estudiante en los resultados de aprendizaje (RA) del curso. No es una nota."
                     >
-                      Global
+                      Promedio RA
                     </th>
                   )}
-                  <SortTh label="Nota" {...makeSort("grade10")} />
+                  <SortTh label="Nota final" {...makeSort("grade10")} title="Calificación final calculada en Brightspace (0-10)" />
+                  <SortTh label="Prom. calificado" {...makeSort("gradedAvg")} title="Promedio de las actividades ya calificadas, sin bonos ni subtotales de fórmula (cálculo del tablero)" />
                   <SortTh label="Cobertura" {...makeSort("coverage")} title="% del curso con evidencias calificadas" />
                   <th
                     title="Último acceso del estudiante al curso en Brightspace"
@@ -563,9 +566,27 @@ export function StudentsTab({
                         </td>
                       )}
                       <td style={{ padding: "10px 10px" }}>
-                        <div style={{ fontFamily: "var(--font-mono)", fontSize: 16, fontWeight: 900, color: colorForPct(s.currentPerformancePct, thresholds) }}>
-                          {fmtGrade10FromPct(s.currentPerformancePct)}
-                        </div>
+                        {s.finalGradePct != null ? (
+                          <div
+                            title={s.finalGradeReleased ? "Calificación final calculada (publicada)" : "Calificación final calculada (sin publicar)"}
+                            style={{ fontFamily: "var(--font-mono)", fontSize: 16, fontWeight: 900, color: colorForPct(s.finalGradePct, thresholds) }}
+                          >
+                            {fmtGrade10FromPct(s.finalGradePct)}
+                          </div>
+                        ) : s.currentPerformancePct != null ? (
+                          <div
+                            title="El curso no tiene calificación final calculada en Brightspace: se muestra el promedio de lo calificado"
+                            style={{ fontFamily: "var(--font-mono)", fontSize: 16, fontWeight: 900, color: colorForPct(s.currentPerformancePct, thresholds) }}
+                          >
+                            {fmtGrade10FromPct(s.currentPerformancePct)}
+                            <span style={{ fontSize: 9, fontWeight: 700, color: "var(--muted)", marginLeft: 4 }}>est.</span>
+                          </div>
+                        ) : (
+                          <span style={{ color: "var(--muted)" }}>—</span>
+                        )}
+                      </td>
+                      <td style={{ padding: "10px 10px", fontFamily: "var(--font-mono)", fontSize: 13, fontWeight: 700, color: "var(--muted)" }}>
+                        {fmtGrade10FromPct(s.currentPerformancePct)}
                       </td>
                       <td style={{ padding: "10px 10px", minWidth: 110 }}>
                         <div style={{ fontWeight: 800, fontSize: 13, fontFamily: "var(--font-mono)" }}>

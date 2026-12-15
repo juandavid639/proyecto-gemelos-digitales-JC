@@ -11,7 +11,7 @@ from app.domain.rubric_quality import detect_rubric_inconsistency
 
 from app.services.text_utils import _is_corte_item, _extract_corte_period
 from app.services.common_utils import _num, _as_dict
-from app.services.grade_filters import _is_graded
+from app.services.grade_filters import _is_graded, averaged_item_ids
 from app.services.scale_utils import (
     status_from_pct,
     _get_thresholds,
@@ -619,6 +619,10 @@ class StudentTwinMixin:
             # importar contenido de un curso previo).
             _course_start = await self._course_start_date(orgUnitId)
 
+            # Ítems que cuentan en promedio/cobertura: sin bonos ni subtotales
+            # de fórmula (se siguen MOSTRANDO como evidencias).
+            averaged_ids = averaged_item_ids([row["item"] for row in values])
+
             graded: List[Tuple[float, float]] = []
             total_weight = 0.0
             graded_weight = 0.0
@@ -676,7 +680,8 @@ class StudentTwinMixin:
                         evidence_status = "pending"
 
                 # Only non-Corte items contribute to aggregate counts/weights
-                if not is_corte:
+                counts = not is_corte and int(it["Id"]) in averaged_ids
+                if counts:
                     total_weight += w
                     total_items_count += 1
 
@@ -794,7 +799,7 @@ class StudentTwinMixin:
                 for row in values:
                     it = row["item"]
                     val = row["value"] or {}
-                    if _is_corte_item(it.get("Name")):
+                    if _is_corte_item(it.get("Name")) or int(it["Id"]) not in averaged_ids:
                         continue
                     w = float(it.get("Weight", 0) or 0.0)
                     pn = val.get("PointsNumerator")

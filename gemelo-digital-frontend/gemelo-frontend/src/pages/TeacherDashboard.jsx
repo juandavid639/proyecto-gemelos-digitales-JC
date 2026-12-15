@@ -533,7 +533,8 @@ export default function TeacherDashboard() {
     setActiveSection, setSelectedStudent, setDrawerTab,
   });
 
-  const hideGlobalProgressCol = isNarrow;
+  // "Promedio RA" (globalPct) solo tiene sentido si el curso tiene RA con datos.
+  const hideGlobalProgressCol = isNarrow || !studentRows.some((s) => s.globalPct != null);
   const hideCriticalMacroCol = isMobile;
   const compactRouteCol = isNarrow;
   const useCards = isMobile;
@@ -1260,7 +1261,11 @@ const contentKpis = useMemo(() => {
       switch (sortKey) {
         case "userId":
           return Number(s.userId || 0);
-        case "grade10":
+        case "grade10": {
+          const pct = s.finalGradePct ?? s.currentPerformancePct;
+          return pct == null ? -1 : Number(pct) / 10;
+        }
+        case "gradedAvg":
           return s.currentPerformancePct == null ? -1 : Number(s.currentPerformancePct) / 10;
         case "coverage":
           return s.coveragePct == null ? -1 : Number(s.coveragePct);

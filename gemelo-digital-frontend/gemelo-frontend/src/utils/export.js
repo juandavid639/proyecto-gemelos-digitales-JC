@@ -87,7 +87,13 @@ export const STUDENT_CSV_COLUMNS = [
   { key: "email", label: "Email", value: (s) => s.email || "" },
   {
     key: "grade10",
-    label: "Nota (0-10)",
+    label: "Nota final (0-10)",
+    value: (s) =>
+      s.finalGradePct != null ? (s.finalGradePct / 10).toFixed(1) : "",
+  },
+  {
+    key: "gradedAvg",
+    label: "Promedio calificado (0-10)",
     value: (s) =>
       s.currentPerformancePct != null ? (s.currentPerformancePct / 10).toFixed(1) : "",
   },
