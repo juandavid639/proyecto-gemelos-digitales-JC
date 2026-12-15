@@ -58,7 +58,7 @@ export default function CoordinatorDashboard({ onClose }) {
 
   const { catalog, loading: catalogLoading } = useCoordinatorCatalog();
   const { semesters: bsSemesters, loading: semestersLoading } = useCoordinatorSemesters();
-  const { summaries, progress, load, reset, hydrate } = useCoordinatorSummaries();
+  const { summaries, progress, load, reset, hydrate, sync } = useCoordinatorSummaries();
 
   // `semester` = id de la unidad organizativa del semestre en Brightspace, o
   // "code:AAAAPP" cuando solo se conoce el código (respaldo derivado del catálogo).
@@ -172,9 +172,25 @@ export default function CoordinatorDashboard({ onClose }) {
       hydrate(rec.summaries);
       setHasSearched(true);
       setSavedInfo({ savedAt: rec.savedAt });
+      // Lo guardado en el navegador puede ser viejo: traer lo que otros
+      // usuarios actualizaron en el servidor desde entonces.
+      sync(rec.courses.map((c) => c.id));
     });
     return () => { alive = false; };
-  }, [userId, hydrate]);
+  }, [userId, hydrate, sync]);
+
+  // Al volver a la pestaña, traer lo que otros actualizaron mientras tanto.
+  const loadedIdsRef = useRef([]);
+  loadedIdsRef.current = loadedCourses.map((c) => c.id);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && loadedIdsRef.current.length && progress.done >= progress.total) {
+        sync(loadedIdsRef.current);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [sync, progress.done, progress.total]);
 
   // Guardado progresivo: como máximo cada SAVE_INTERVAL_MS mientras llegan lotes.
   useEffect(() => {

@@ -74,6 +74,14 @@ function batchReply(body, teacher) {
   return { items: Object.fromEntries(body.orgUnitIds.map((ou) => [String(ou), summaryFor(ou, teacher)])) };
 }
 
+// Sincronización al restaurar (cachedOnly): por defecto el servidor no tiene
+// nada más nuevo que lo guardado en el navegador.
+const isSync = (call) => call[1]?.cachedOnly === true;
+const nonSyncCalls = () => apiPost.mock.calls.filter((c) => !isSync(c));
+function pendingReply(body) {
+  return { items: Object.fromEntries(body.orgUnitIds.map((ou) => [String(ou), { orgUnitId: ou, pending: true }])) };
+}
+
 describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 }, () => {
   beforeEach(() => {
     apiGet.mockReset();
@@ -82,7 +90,7 @@ describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 
     store.save.mockReset();
     store.clear.mockReset();
     apiGet.mockResolvedValue({ items: CATALOG });
-    apiPost.mockImplementation(async (_path, body) => batchReply(body));
+    apiPost.mockImplementation(async (_path, body) => (body.cachedOnly ? pendingReply(body) : batchReply(body)));
     store.save.mockResolvedValue(true);
     store.clear.mockResolvedValue(true);
     sessionStorage.clear();
@@ -100,7 +108,9 @@ describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 
     expect(banner).toHaveTextContent("guardada hace 2 h");
     expect(within(banner).getByRole("button", { name: "Completar faltantes (2)" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Ana Pérez" })).toBeInTheDocument();
-    expect(apiPost).not.toHaveBeenCalled();
+    // Solo se consultó lo guardado en el servidor (sin analizar en Brightspace).
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
+    expect(apiPost.mock.calls.every(isSync)).toBe(true);
 
     // Frescura por curso en el drawer.
     await user.click(screen.getByRole("tab", { name: /Cursos/ }));
@@ -116,8 +126,8 @@ describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 
     await user.click(await screen.findByRole("button", { name: "Completar faltantes (2)" }));
 
     await waitFor(() => expect(screen.queryByRole("button", { name: /Completar faltantes/ })).not.toBeInTheDocument());
-    expect(apiPost).toHaveBeenCalledTimes(1);
-    expect(apiPost.mock.calls[0][1]).toEqual({ orgUnitIds: [105, 111] });
+    expect(nonSyncCalls()).toHaveLength(1);
+    expect(nonSyncCalls()[0][1]).toEqual({ orgUnitIds: [105, 111] });
 
     await waitFor(() => expect(store.save).toHaveBeenCalled(), { timeout: 3000 });
     const rec = store.save.mock.calls.at(-1)[0];
@@ -129,7 +139,9 @@ describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 
   it("'Actualizar todo' envía refresh:true y no vacía las filas mientras carga", async () => {
     store.load.mockResolvedValue(savedRecord());
     const pending = [];
-    apiPost.mockImplementation((_path, body) => new Promise((resolve) => { pending.push({ body, resolve }); }));
+    apiPost.mockImplementation((_path, body) => (body.cachedOnly
+      ? Promise.resolve(pendingReply(body))
+      : new Promise((resolve) => { pending.push({ body, resolve }); })));
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Actualizar todo" }));
@@ -150,6 +162,19 @@ describe("CoordinatorDashboard · última consulta guardada", { timeout: 30_000 
     pending[1].resolve(batchReply(pending[1].body, "Carla Díaz"));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Beto Ruiz" })).not.toBeInTheDocument());
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("al restaurar muestra lo que otro usuario actualizó en el servidor", async () => {
+    store.load.mockResolvedValue(savedRecord());
+    apiPost.mockImplementation(async (_path, body) => {
+      const items = Object.fromEntries(body.orgUnitIds.map((ou) => [String(ou), ou === 101
+        ? { ...summaryFor(ou, "Carla Díaz"), generatedAt: new Date().toISOString() }
+        : { orgUnitId: ou, pending: true }]));
+      return { items };
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Carla Díaz" })).toBeInTheDocument();
+    expect(nonSyncCalls()).toHaveLength(0);
   });
 
   it("'Descartar' borra la consulta guardada y vuelve al estado vacío", async () => {

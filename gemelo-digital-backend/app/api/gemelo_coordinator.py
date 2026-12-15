@@ -143,6 +143,15 @@ async def _semester_courses_for(request: Request, semesterId: int, *, refresh: b
     if is_super:
         items = [{**o, "roleName": "Super Administrator"} for o in offerings]
     else:
+        if not offerings:
+            # Brightspace no le deja leer la estructura del semestre a este
+            # usuario: se usa la lista que guardó el superadmin. El alcance lo
+            # siguen definiendo SUS matrículas de staff (filtro de abajo).
+            saved = await asyncio.to_thread(summary_store.load_semester_courses, int(semesterId))
+            offerings = [
+                {k: v for k, v in c.items() if k != "roleName"}
+                for c in ((saved or {}).get("items") or [])
+            ]
         auth_user_id, err_uid = await _get_whoami_id(headers)
         _, _, merged = await merged_own_enrollments(headers, auth_user_id, err_uid, limit=5000)
         staff = _own_staff_roles(merged)
@@ -162,8 +171,9 @@ async def _semester_courses_for(request: Request, semesterId: int, *, refresh: b
         if len(_COURSES_CACHE) >= _COURSES_CACHE_MAX:
             _COURSES_CACHE.clear()
         _COURSES_CACHE[cache_key] = (now_m, copy.deepcopy(result))
-    if is_super:
-        # La lista completa del semestre alimenta a los lectores de coordinación.
+    if is_super and items:
+        # La lista completa del semestre alimenta a los lectores de coordinación
+        # (vacía = Brightspace falló: no se pisa la lista buena).
         await asyncio.to_thread(summary_store.save_semester_courses, int(semesterId), result)
     return result
 

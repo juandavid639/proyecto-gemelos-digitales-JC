@@ -72,6 +72,23 @@ def test_superadmin_ve_todos_los_cursos_del_semestre(client, monkeypatch):
     assert r.json()["count"] == 3
 
 
+def test_coordinador_sin_acceso_a_la_estructura_usa_la_lista_guardada(client, monkeypatch):
+    # El superadmin guarda la lista completa del semestre…
+    monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "1", "role": "Super Administrator"})
+    assert client.get("/coordinator/courses?semesterId=45558").json()["count"] == 3
+
+    # …y un coordinador al que Brightspace no le lista el semestre ve solo
+    # los cursos donde tiene matrícula de staff.
+    async def sin_estructura(headers, sem):
+        return []
+
+    monkeypatch.setattr(gc, "fetch_semester_course_offerings", sin_estructura)
+    monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "777", "role": None})
+    r = client.get("/coordinator/courses?semesterId=45558&refresh=true")
+    assert r.status_code == 200
+    assert [(c["id"], c["roleName"]) for c in r.json()["items"]] == [("29120", "Coordinador Administrativo")]
+
+
 def test_semestre_inexistente_es_404(client, monkeypatch):
     monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "777"})
     r = client.get("/coordinator/courses?semesterId=1")

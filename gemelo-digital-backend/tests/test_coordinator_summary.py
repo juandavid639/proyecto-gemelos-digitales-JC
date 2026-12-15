@@ -584,6 +584,16 @@ class TestPersistentCache:
         assert a["orgUnitId"] == b["orgUnitId"] == c["orgUnitId"] == 7
         assert cs._INFLIGHT == {}
 
+    async def test_la_actualizacion_de_otra_tarea_gana_sobre_la_memoria(self, store):
+        """Varias tareas ECS: lo que otra guarda en Postgres se ve de inmediato."""
+        src = FakeSource()
+        await cs.get_course_summary(src, 7)  # queda en la memoria de esta tarea
+        store.rows[7] = ({"orgUnitId": 7, "content": {"topics": 42}}, cs._utcnow())
+        out = await cs.get_course_summary(src, 7)
+        assert out["content"]["topics"] == 42 and out["cacheSource"] == "db"
+        lote = await cs.stored_summaries([7])
+        assert lote["7"]["content"]["topics"] == 42
+
     async def test_stored_summaries_en_una_lectura(self, store):
         store.rows[1] = ({"orgUnitId": 1}, cs._utcnow())
         store.rows[2] = ({"orgUnitId": 2}, cs._utcnow() - timedelta(seconds=cs.SUMMARY_DB_TTL_S + 1))

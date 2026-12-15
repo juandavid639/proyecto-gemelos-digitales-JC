@@ -780,10 +780,13 @@ def summary_has_errors(summary: Dict[str, Any]) -> bool:
 
 
 #|---------- Caché por curso ----------|
-# Dos niveles: memoria (10 min, por proceso) y Postgres (último resumen sin
-# errores de cada curso; se reutiliza durante SUMMARY_DB_TTL_S y sobrevive a
-# reinicios/despliegues). Además, las solicitudes simultáneas del mismo curso
-# comparten un único cálculo (_INFLIGHT) para no duplicar llamadas.
+# Postgres es la fuente compartida: guarda el último resumen sin errores de
+# cada curso (lo calcule quien lo calcule) y se reutiliza durante
+# SUMMARY_DB_TTL_S. Se lee SIEMPRE primero, porque el servicio corre en varias
+# tareas y la memoria de cada una no se entera de lo que actualizan las demás;
+# la memoria (10 min, por proceso) queda solo de respaldo si la BD no responde.
+# Las solicitudes simultáneas del mismo curso comparten un único cálculo
+# (_INFLIGHT) para no duplicar llamadas.
 _SUMMARY_CACHE: Dict[int, Tuple[float, Dict[str, Any]]] = {}
 _INFLIGHT: Dict[int, "asyncio.Future[Dict[str, Any]]"] = {}
 
@@ -854,14 +857,15 @@ async def get_course_summary(
     key = int(ou)
 
     if not refresh:
-        hit = _SUMMARY_CACHE.get(key)
-        if hit and (now_m - hit[0]) < SUMMARY_TTL_S:
-            return _cached_copy(hit[1], "memory")
         try:
             stored = (await _store_load_many([key])).get(key)
         except Exception as e:  # noqa: BLE001
             logger.warning("coordinator summary ou=%s: lectura guardada fallo (%s)", key, e)
             stored = None
+        if not stored:
+            hit = _SUMMARY_CACHE.get(key)
+            if hit and (now_m - hit[0]) < SUMMARY_TTL_S:
+                return _cached_copy(hit[1], "memory")
         if stored:
             summary, generated_at = stored
             age_s = (_utcnow() - generated_at).total_seconds()
@@ -893,29 +897,25 @@ async def stored_summaries(ou_ids: Iterable[int]) -> Dict[str, Dict[str, Any]]:
     {id: resumen marcado fromCache/stale} o {id: {"pending": True}}."""
     ids = list(dict.fromkeys(int(x) for x in ou_ids))
     now_m = time.monotonic()
-    out: Dict[str, Dict[str, Any]] = {}
-    missing: List[int] = []
-    for ou in ids:
-        hit = _SUMMARY_CACHE.get(ou)
-        if hit and (now_m - hit[0]) < SUMMARY_TTL_S:
-            out[str(ou)] = _cached_copy(hit[1], "memory")
-        else:
-            missing.append(ou)
     stored: Dict[int, Tuple[Dict[str, Any], datetime]] = {}
-    if missing:
+    if ids:
         try:
-            stored = await _store_load_many(missing)
+            stored = await _store_load_many(ids)
         except Exception as e:  # noqa: BLE001
             logger.warning("coordinator stored_summaries: lectura fallo (%s)", e)
     now = _utcnow()
-    for ou in missing:
+    out: Dict[str, Dict[str, Any]] = {}
+    for ou in ids:
+        hit = _SUMMARY_CACHE.get(ou)
         if ou in stored:
             summary, generated_at = stored[ou]
             stale = (now - generated_at).total_seconds() >= SUMMARY_DB_TTL_S
             out[str(ou)] = _cached_copy(summary, "db", stale=stale)
+        elif hit and (now_m - hit[0]) < SUMMARY_TTL_S:
+            out[str(ou)] = _cached_copy(hit[1], "memory")
         else:
             out[str(ou)] = {"orgUnitId": ou, "pending": True}
-    return {str(ou): out[str(ou)] for ou in ids}
+    return out
 
 
 #|---------- Lote ----------|

@@ -110,6 +110,10 @@ function errorMessage(e) {
  *   conserva el viejo marcado con `refreshError`.
  *
  * `hydrate(summaries)` restaura resúmenes guardados sin tocar la red.
+ *
+ * `sync(ids)` trae el estado GUARDADO en el servidor (`cachedOnly`, sin
+ * Brightspace) y reemplaza los resúmenes locales por los más recientes: así
+ * se ve lo que otros usuarios actualizaron después de la consulta guardada.
  */
 export function useCoordinatorSummaries() {
   const [summaries, setSummaries] = useState({});
@@ -168,11 +172,38 @@ export function useCoordinatorSummaries() {
     setProgress({ done: 0, total: 0 });
   }, []);
 
+  const sync = useCallback(async (ids) => {
+    const run = runRef.current;
+    const list = Array.from(new Set((ids || []).map((x) => String(x))));
+    await mapLimit(chunk(list, BATCH_SIZE), PARALLEL_REQUESTS, async (ids10) => {
+      let items;
+      try {
+        const res = await apiPost("/gemelo/coordinator/summary/batch", { orgUnitIds: ids10.map(Number), cachedOnly: true });
+        items = res?.items || {};
+      } catch {
+        return; // sin red: se queda lo local
+      }
+      if (runRef.current !== run) return;
+      setSummaries((prev) => {
+        let next = null;
+        for (const id of ids10) {
+          const fresh = items[id];
+          if (!fresh || fresh.pending || fresh.error) continue;
+          const old = prev[id];
+          if (old && !old.error && !old.pending && String(old.generatedAt || "") >= String(fresh.generatedAt || "")) continue;
+          next = next || { ...prev };
+          next[id] = fresh;
+        }
+        return next || prev;
+      });
+    });
+  }, []);
+
   const hydrate = useCallback((saved) => {
     runRef.current += 1;
     setSummaries(saved && typeof saved === "object" ? saved : {});
     setProgress({ done: 0, total: 0 });
   }, []);
 
-  return { summaries, progress, load, reset, hydrate };
+  return { summaries, progress, load, reset, hydrate, sync };
 }
