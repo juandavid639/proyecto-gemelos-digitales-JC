@@ -145,12 +145,18 @@ export function AuthProvider({ children }) {
             allRolesRaw.some((r) => String(r).trim().toLowerCase() === "administrator") ||
             _sysRole.includes("super admin") ||
             _sysRole === "administrator";
+          // Lector de coordinación (COORDINATOR_VIEWER_IDS en el backend): ve
+          // el panel de coordinación de todos los cursos con datos guardados.
+          // "coordinator" se suma a appRoles solo para las rutas; no cuenta
+          // como segundo rol del selector.
+          const isCoordinatorViewer = data.coordinator_viewer === true;
           const user = {
             ...data,
             all_roles: allRolesRaw,
             appRole: primaryRole,
-            appRoles, // ["instructor", "student"] for dual-role users
+            appRoles: isCoordinatorViewer ? [...appRoles, "coordinator"] : appRoles, // ["instructor", "student"] for dual-role users
             isDualRole: appRoles.length > 1,
+            isCoordinatorViewer,
             isInstructor: appRoles.includes("instructor"),
             isStudent: appRoles.includes("student"),
             isSuperAdmin,
@@ -231,6 +237,7 @@ export function AuthProvider({ children }) {
     isInstructor: authUser?.isInstructor ?? false,
     isStudent: authUser?.isStudent ?? false,
     isSuperAdmin: authUser?.isSuperAdmin ?? false,
+    isCoordinatorViewer: authUser?.isCoordinatorViewer ?? false,
     logout,
     showTutorial,
     setShowTutorial,

@@ -25,7 +25,10 @@ function PageLoader() {
 }
 
 function AppRoutes() {
-  const { authUser, authChecked, isDualRole, isStudent, isSuperAdmin } = useAuth();
+  const { authUser, authChecked, isDualRole, isStudent, isSuperAdmin, isInstructor, isCoordinatorViewer } = useAuth();
+  // Lector de coordinación sin curso propio como profesor: su inicio es el panel.
+  const coordinatorOnly = isCoordinatorViewer && !isInstructor && !isSuperAdmin;
+  const singleHome = coordinatorOnly ? "/coordinator" : (isStudent ? "/portal" : "/dashboard");
 
   if (!authChecked) return <PageLoader />;
   if (!authUser) return <LoginScreen />;
@@ -52,7 +55,7 @@ function AppRoutes() {
         <Route
           path="/coordinator"
           element={
-            <ProtectedRoute allowedRoles={["instructor", "admin"]}>
+            <ProtectedRoute allowedRoles={["instructor", "admin", "coordinator"]}>
               <ErrorBoundary sectionName="Panel Coordinador">
                 <CoordinatorDashboard />
               </ErrorBoundary>
@@ -103,9 +106,9 @@ function AppRoutes() {
         <Route
           path="/"
           element={
-            isDualRole || isSuperAdmin
+            (isDualRole || isSuperAdmin) && !coordinatorOnly
               ? <RoleHome />
-              : <Navigate to={isStudent ? "/portal" : "/dashboard"} replace />
+              : <Navigate to={singleHome} replace />
           }
         />
 
@@ -113,9 +116,9 @@ function AppRoutes() {
         <Route
           path="*"
           element={
-            isDualRole || isSuperAdmin
+            (isDualRole || isSuperAdmin) && !coordinatorOnly
               ? <Navigate to="/" replace />
-              : <Navigate to={isStudent ? "/portal" : "/dashboard"} replace />
+              : <Navigate to={singleHome} replace />
           }
         />
       </Routes>

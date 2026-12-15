@@ -48,8 +48,8 @@ function LocationProbe() {
   return <div data-testid="dashboard">dashboard {loc.state?.orgUnitId}</div>;
 }
 
-function renderPage() {
-  const auth = { logout: vi.fn() };
+function renderPage(authExtra = {}) {
+  const auth = { logout: vi.fn(), ...authExtra };
   return render(
     <AuthContext.Provider value={auth}>
       <MemoryRouter initialEntries={["/coordinator"]}>
@@ -136,5 +136,22 @@ describe("CoordinatorDashboard", { timeout: 30_000 }, () => {
     const errors = await screen.findAllByText(/No se pudo cargar el resumen \(HTTP 500\)/);
     expect(errors).toHaveLength(12);
     expect(screen.getByRole("button", { name: /Reintentar 12 con error/ })).toBeInTheDocument();
+  });
+
+  it("lector de coordinación: solo lectura, sin vista docente", async () => {
+    const user = userEvent.setup();
+    renderPage({ isCoordinatorViewer: true });
+    expect(screen.getByText(/Vista de solo lectura/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Vista docente" })).not.toBeInTheDocument();
+    const buscar = await screen.findByRole("button", { name: "Buscar cursos" });
+    await waitFor(() => expect(buscar).not.toBeDisabled());
+    await user.click(buscar);
+
+    await screen.findByRole("heading", { name: "Ana Pérez" });
+    await user.click(screen.getByRole("tab", { name: /Estudiantes en riesgo/ }));
+    const row = screen.getByRole("rowheader", { name: /Eva Gómez/ }).closest("tr");
+    await user.click(within(row).getAllByRole("button")[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: /Abrir en vista docente/ })).not.toBeInTheDocument();
   });
 });

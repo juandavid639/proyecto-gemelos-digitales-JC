@@ -102,6 +102,7 @@ class Settings:
     tool_base_url: str
     frontend_base_url: Optional[str]  # None = no definida (lti cae a TOOL_BASE_URL)
     superadmin_ids: str
+    coordinator_viewer_ids: str
     bug_report_email: str
     gemelo_data_dir: Optional[str]
     gemelo_users_file: Optional[str]
@@ -178,6 +179,7 @@ class Settings:
             tool_base_url=_env("TOOL_BASE_URL", ""),
             frontend_base_url=_env("FRONTEND_BASE_URL"),
             superadmin_ids=_env("SUPERADMIN_IDS", "5427"),
+            coordinator_viewer_ids=_env("COORDINATOR_VIEWER_IDS", "9630"),
             bug_report_email=_env("BUG_REPORT_EMAIL", "desarrolloprofesoral@cesa.edu.co"),
             gemelo_data_dir=_env("GEMELO_DATA_DIR"),
             gemelo_users_file=_env("GEMELO_USERS_FILE"),

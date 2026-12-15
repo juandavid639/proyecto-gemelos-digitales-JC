@@ -21,14 +21,16 @@ export default function SavedQueryBanner({
         {" · "}guardada <span title={savedAt ? new Date(savedAt).toLocaleString("es-CO") : undefined}>{fmtRelative(savedAt)}</span>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {missingCount > 0 && (
+        {missingCount > 0 && onCompleteMissing && (
           <button type="button" className="btn btn-primary" onClick={onCompleteMissing} disabled={busy} style={{ padding: "7px 12px", fontSize: 12 }}>
             Completar faltantes ({missingCount})
           </button>
         )}
-        <button type="button" className="btn" onClick={onRefreshAll} disabled={busy} style={{ padding: "7px 12px", fontSize: 12 }}>
-          Actualizar todo
-        </button>
+        {onRefreshAll && (
+          <button type="button" className="btn" onClick={onRefreshAll} disabled={busy} style={{ padding: "7px 12px", fontSize: 12 }}>
+            Actualizar todo
+          </button>
+        )}
         <button type="button" className="btn" onClick={onDiscard} style={{ padding: "7px 12px", fontSize: 12, color: "var(--muted)" }}>
           Descartar
         </button>

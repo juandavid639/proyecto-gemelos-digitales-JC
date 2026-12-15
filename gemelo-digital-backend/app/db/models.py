@@ -279,6 +279,19 @@ class CoordinatorCourseSummary(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class CoordinatorSemesterCourses(Base):
+    """Última lista de cursos de un semestre (la que ve el superadmin).
+
+    Permite que los lectores de coordinación (COORDINATOR_VIEWER_IDS), sin
+    permisos de lectura institucionales en Brightspace, vean el panel con los
+    mismos cursos y el estado guardado de cada uno."""
+    __tablename__ = "coordinator_semester_courses"
+
+    semester_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    data: Mapped[str] = mapped_column(Text)  # JSON {semester, count, items}
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AssistantFeedback(Base):
     """Valoración 👍/👎 de una respuesta del asistente IA (para revisar la calidad)."""
     __tablename__ = "assistant_feedback"

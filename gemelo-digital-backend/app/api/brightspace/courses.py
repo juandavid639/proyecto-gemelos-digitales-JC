@@ -55,6 +55,17 @@ async def brightspace_semesters(
         return err
     headers = _auth_headers(token)
 
+    # Lector de coordinación: su token no lee la estructura institucional; se
+    # le muestran los períodos cuya lista de cursos ya guardó el superadmin.
+    from app.api.course_auth import is_coordinator_viewer_session
+    from app.api.gemelo_admin import _session_from_request
+    if is_coordinator_viewer_session(_session_from_request(request) or {}):
+        import asyncio
+        from app.services import coordinator_summary_store as store
+        items = await asyncio.to_thread(store.list_semesters)
+        items = [s for s in items if not s["code"][:4].isdigit() or int(s["code"][:4]) >= min_year]
+        return {"count": len(items), "items": items}
+
     semesters = []
     try:
         await _collect_semesters(headers, semesters)

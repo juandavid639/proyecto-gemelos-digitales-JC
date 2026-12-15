@@ -255,9 +255,11 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
 
       <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border)", display: "flex", justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn" onClick={onClose}>Cerrar</button>
-        <button type="button" className="btn btn-primary" onClick={() => onOpenTeacherView(course.id)}>
-          Abrir en vista docente →
-        </button>
+        {onOpenTeacherView && (
+          <button type="button" className="btn btn-primary" onClick={() => onOpenTeacherView(course.id)}>
+            Abrir en vista docente →
+          </button>
+        )}
       </div>
     </Dialog>
   );

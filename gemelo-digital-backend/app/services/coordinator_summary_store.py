@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -85,3 +85,71 @@ def load_many(org_unit_ids: Iterable[int]) -> Dict[int, Tuple[Dict[str, Any], da
 
 def load(org_unit_id: int) -> Optional[Tuple[Dict[str, Any], datetime]]:
     return load_many([org_unit_id]).get(int(org_unit_id))
+
+
+#|---------- Lista de cursos por semestre (lectores de coordinación) ----------|
+def save_semester_courses(semester_id: int, data: Dict[str, Any]) -> None:
+    """Guarda la lista completa de cursos del semestre (la del superadmin)."""
+    try:
+        from app.db.models import CoordinatorSemesterCourses
+        from app.db.session import SessionLocal
+
+        payload = json.dumps(data, ensure_ascii=False, default=str)
+        db = SessionLocal()
+        try:
+            row = db.get(CoordinatorSemesterCourses, int(semester_id))
+            if row is None:
+                row = CoordinatorSemesterCourses(semester_id=int(semester_id))
+                db.add(row)
+            row.data = payload
+            row.updated_at = datetime.utcnow()
+            db.commit()
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("coordinator store: no se pudo guardar semestre=%s (%s)", semester_id, e)
+
+
+def load_semester_courses(semester_id: int) -> Optional[Dict[str, Any]]:
+    """Lista guardada de cursos del semestre, o None si nunca se guardó."""
+    try:
+        from app.db.models import CoordinatorSemesterCourses
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            row = db.get(CoordinatorSemesterCourses, int(semester_id))
+            return json.loads(row.data) if row is not None else None
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("coordinator store: no se pudo leer semestre=%s (%s)", semester_id, e)
+        return None
+
+
+def list_semesters() -> List[Dict[str, Any]]:
+    """[{id, code, name}] de los semestres con lista guardada, más reciente primero."""
+    out: List[Dict[str, Any]] = []
+    try:
+        from app.db.models import CoordinatorSemesterCourses
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            for row in db.query(CoordinatorSemesterCourses).all():
+                try:
+                    sem = (json.loads(row.data) or {}).get("semester") or {}
+                except (TypeError, ValueError):
+                    continue
+                out.append({
+                    "id": int(row.semester_id),
+                    "code": str(sem.get("code") or ""),
+                    "name": str(sem.get("name") or ""),
+                })
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("coordinator store: no se pudo listar semestres (%s)", e)
+        return []
+    out.sort(key=lambda s: s["code"], reverse=True)
+    return out

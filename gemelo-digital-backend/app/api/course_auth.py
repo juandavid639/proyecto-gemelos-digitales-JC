@@ -11,6 +11,10 @@ dependencies de FastAPI:
   - require_course_staff:  profesor del curso o superadmin.
   - require_course_member: cualquier matriculado en el curso (o superadmin).
 
+Los lectores de coordinación (COORDINATOR_VIEWER_IDS) no pasan por aquí: la
+vista de coordinador les sirve solo el estado guardado (ver
+is_coordinator_viewer_session).
+
 Fail-closed: sin sesión → 401; sin matrícula en el curso → 403; rol
 desconocido pero matriculado → se trata como estudiante (nunca como
 profesor). El lookup usa _bs_get_cached (5 min por token), así que el costo
@@ -29,6 +33,13 @@ from app.api.deps import (
 from app.api.gemelo_admin import (
     _session_from_request, _SUPERADMIN_IDS, _ADMIN_ROLES,
 )
+from app.config import settings
+
+# Lectores de coordinación: ven todos los cursos del panel de coordinador, pero
+# solo con datos ya guardados (sus tokens no leen la estructura institucional).
+_COORDINATOR_VIEWER_IDS = {
+    s.strip() for s in settings.coordinator_viewer_ids.split(",") if s.strip()
+}
 
 # El orden importa: "Estudiante EF" debe caer en student aunque otra palabra
 # coincida después. Un rol que no coincida con nada NO otorga privilegios de
@@ -102,6 +113,12 @@ def _is_super_admin_session(sess: Dict[str, Any]) -> bool:
     uid = str(sess.get("user_id") or "")
     role = str(sess.get("role") or "")
     return bool((uid and uid in _SUPERADMIN_IDS) or (role in _ADMIN_ROLES))
+
+
+def is_coordinator_viewer_session(sess: Dict[str, Any]) -> bool:
+    """True si la sesión es de un lector de coordinación (y no superadmin)."""
+    uid = str((sess or {}).get("user_id") or "")
+    return bool(uid and uid in _COORDINATOR_VIEWER_IDS and not _is_super_admin_session(sess))
 
 
 async def get_course_access(request: Request, org_unit_id: int) -> Dict[str, Any]:

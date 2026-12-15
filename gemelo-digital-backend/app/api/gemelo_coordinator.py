@@ -11,7 +11,12 @@ Se monta bajo el router principal de gemelo (prefix /gemelo).
 - POST /gemelo/coordinator/summary/batch  {orgUnitIds: [int]} (máx. 60)
   Reemplaza las N llamadas a /overview que hacía el navegador. Los cursos
   que el usuario no puede ver devuelven {"error": "forbidden"}.
+
+Lectores de coordinación (COORDINATOR_VIEWER_IDS): ven los cursos del semestre
+que guardó el superadmin y el estado guardado de cada uno, sin consultar
+Brightspace y sin poder recalcular.
 """
+import asyncio
 import copy
 import time
 from typing import Any, Dict, List, Tuple
@@ -41,8 +46,10 @@ from app.api.course_auth import (
     _is_super_admin_session,
     _session_from_request,
     get_course_access,
+    is_coordinator_viewer_session,
     require_course_staff,
 )
+from app.services import coordinator_summary_store as summary_store
 
 router = APIRouter()
 
@@ -104,6 +111,14 @@ async def _semester_courses_for(request: Request, semesterId: int, *, refresh: b
         raise HTTPException(status_code=401, detail="No autenticado. Inicia sesión en /auth/brightspace/login")
     headers = _auth_headers(token)
     sess = _session_from_request(request) or {}
+    if is_coordinator_viewer_session(sess):
+        stored = await asyncio.to_thread(summary_store.load_semester_courses, semesterId)
+        if stored is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Aún no hay datos guardados de este período. Se guardan cuando el administrador lo consulta.",
+            )
+        return stored
     is_super = _is_super_admin_session(sess)
     uid = str(sess.get("user_id") or "")
     if not uid and not is_super:
@@ -147,6 +162,9 @@ async def _semester_courses_for(request: Request, semesterId: int, *, refresh: b
         if len(_COURSES_CACHE) >= _COURSES_CACHE_MAX:
             _COURSES_CACHE.clear()
         _COURSES_CACHE[cache_key] = (now_m, copy.deepcopy(result))
+    if is_super:
+        # La lista completa del semestre alimenta a los lectores de coordinación.
+        await asyncio.to_thread(summary_store.save_semester_courses, int(semesterId), result)
     return result
 
 
@@ -195,11 +213,14 @@ async def coordinator_course_summary(
     orgUnitId: int,
     refresh: bool = Query(False, description="Ignora la caché de 10 minutos."),
     svc: GemeloService = Depends(get_service),
-    access: Dict[str, Any] = Depends(require_course_staff),
 ):
     """Resumen de actividad docente del curso: profesores, reporte de notas
     por corte, contenido, actividades, backlog de calificación y riesgo.
-    Cada sección falla de forma aislada ({"error": "..."})."""
+    Cada sección falla de forma aislada ({"error": "..."}).
+    Un lector de coordinación recibe solo el estado guardado."""
+    if is_coordinator_viewer_session(_session_from_request(request) or {}):
+        return await get_course_summary(None, orgUnitId, cached_only=True)
+    await require_course_staff(request, orgUnitId)
     src = _source_for(request, svc)
     try:
         return await get_course_summary(src, orgUnitId, refresh=refresh)
@@ -223,14 +244,22 @@ async def coordinator_summary_batch(
             status_code=400,
             detail=f"Máximo {BATCH_MAX} cursos por solicitud.",
         )
-    src = _source_for(request, svc)
+    if is_coordinator_viewer_session(_session_from_request(request) or {}):
+        # Solo lo guardado: el lector nunca dispara cálculos contra Brightspace.
+        async def _authorize(ou: int) -> bool:
+            return True
 
-    async def _authorize(ou: int) -> bool:
-        access = await get_course_access(request, ou)
-        return bool(access.get("isInstructor"))
+        async def _summarize(ou: int) -> Dict[str, Any]:
+            return await get_course_summary(None, ou, cached_only=True)
+    else:
+        src = _source_for(request, svc)
 
-    async def _summarize(ou: int) -> Dict[str, Any]:
-        return await get_course_summary(src, ou, refresh=body.refresh, cached_only=body.cachedOnly)
+        async def _authorize(ou: int) -> bool:
+            access = await get_course_access(request, ou)
+            return bool(access.get("isInstructor"))
+
+        async def _summarize(ou: int) -> Dict[str, Any]:
+            return await get_course_summary(src, ou, refresh=body.refresh, cached_only=body.cachedOnly)
 
     try:
         return await build_summaries_batch(ids, authorize=_authorize, summarize=_summarize)
@@ -261,10 +290,14 @@ async def coordinator_ai_report(request: Request, body: CoordinatorReportIn):
         ids = [int(c["id"]) for c in data["items"] if str(c.get("id") or "").isdigit()]
         summaries = await stored_summaries(ids)
         sess = _session_from_request(request) or {}
-        user_key = "super" if _is_super_admin_session(sess) else str(sess.get("user_id") or "")
+        # El lector ve los mismos cursos que el superadmin: comparte su informe
+        # y no puede regenerarlo (cada informe consume la API de IA).
+        viewer = is_coordinator_viewer_session(sess)
+        user_key = "super" if viewer or _is_super_admin_session(sess) else str(sess.get("user_id") or "")
         report = await ai_reports.semester_report(
             dict(data["semester"]), data["items"], summaries,
-            scope_key=f"{body.semesterId}:{user_key}", refresh=body.refresh, user_id=str(sess.get("user_id") or ""),
+            scope_key=f"{body.semesterId}:{user_key}", refresh=body.refresh and not viewer,
+            user_id=str(sess.get("user_id") or ""),
         )
     except HTTPException:
         raise

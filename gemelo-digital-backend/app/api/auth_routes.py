@@ -375,6 +375,7 @@ async def auth_me(request: Request):
     historial y referrers.)
     """
     def _session_response(session: dict, method: str) -> JSONResponse:
+        from app.api.course_auth import is_coordinator_viewer_session
         return JSONResponse({
             "authenticated": True,
             "user_id":    session.get("user_id"),
@@ -382,6 +383,7 @@ async def auth_me(request: Request):
             "user_email": session.get("user_email"),
             "role":       session.get("role"),
             "all_roles":  session.get("all_roles") or [],
+            "coordinator_viewer": is_coordinator_viewer_session(session),
             "iat":        session.get("iat"),
             "auth_method": method,
         })

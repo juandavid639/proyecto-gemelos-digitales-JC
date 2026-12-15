@@ -50,7 +50,10 @@ function today() {
 export default function CoordinatorDashboard({ onClose }) {
   useEffect(() => { injectStyles(); }, []);
   const navigate = useNavigate();
-  const { logout, authUser } = useAuth();
+  const { logout, authUser, isCoordinatorViewer } = useAuth();
+  // Lector de coordinación: solo datos guardados (el servidor no recalcula
+  // para él), sin vista docente ni regenerar el informe.
+  const readOnly = isCoordinatorViewer;
   const userId = authUser?.user_id ?? authUser?.userId ?? null;
 
   const { catalog, loading: catalogLoading } = useCoordinatorCatalog();
@@ -236,7 +239,7 @@ export default function CoordinatorDashboard({ onClose }) {
     } else {
       relevant = filterCourses(catalog, catalogFilters);
     }
-    if (splitStored(relevant, stored).missing.length > AUTO_ANALYZE_LIMIT) {
+    if (!readOnly && splitStored(relevant, stored).missing.length > AUTO_ANALYZE_LIMIT) {
       reset();
       setHasSearched(false);
       setLoadedCourses([]);
@@ -335,9 +338,11 @@ export default function CoordinatorDashboard({ onClose }) {
           <button type="button" className="btn btn-primary" onClick={() => navigate("/")} style={{ padding: "7px 12px", fontSize: 12 }}>
             Inicio
           </button>
-          <button type="button" className="btn" onClick={onClose ? onClose : () => navigate("/dashboard")} style={{ padding: "7px 12px", fontSize: 12 }}>
-            Vista docente
-          </button>
+          {!readOnly && (
+            <button type="button" className="btn" onClick={onClose ? onClose : () => navigate("/dashboard")} style={{ padding: "7px 12px", fontSize: 12 }}>
+              Vista docente
+            </button>
+          )}
           <button type="button" className="btn" onClick={logout} style={{ padding: "6px 10px", fontSize: 11, color: "var(--muted)" }}>
             Salir
           </button>
@@ -356,6 +361,16 @@ export default function CoordinatorDashboard({ onClose }) {
         <p style={{ fontSize: 13, color: "var(--muted)", margin: "0 0 16px", maxWidth: 760 }}>
           Reporte de notas por corte, contenido publicado, actividades y entregas por calificar de los profesores de tus cursos.
         </p>
+
+        {readOnly && (
+          <div role="note" className="kpi-card" style={{
+            marginBottom: 16, padding: "12px 16px", fontSize: 13, lineHeight: 1.5,
+            background: "var(--brand-light)", border: "1px solid var(--border)", color: "var(--text)",
+          }}>
+            <strong>Vista de solo lectura.</strong> Ves todos los cursos de cada período con el último estado guardado.
+            Los períodos y cursos sin datos aparecen cuando el administrador los consulta.
+          </div>
+        )}
 
         <FiltersCard
           catalogLoading={catalogLoading || semestersLoading || semesterCoursesLoading}
@@ -404,8 +419,8 @@ export default function CoordinatorDashboard({ onClose }) {
             savedAt={savedInfo.savedAt}
             missingCount={loading ? 0 : missingIds.length}
             busy={loading}
-            onCompleteMissing={completeMissing}
-            onRefreshAll={refreshAll}
+            onCompleteMissing={readOnly ? null : completeMissing}
+            onRefreshAll={readOnly ? null : refreshAll}
             onDiscard={discardSaved}
           />
         )}
@@ -442,6 +457,7 @@ export default function CoordinatorDashboard({ onClose }) {
               key={activeQuery?.semester || "none"}
               semesterId={activeQuery?.semester}
               semesterLabel={activeQuery?.semesterLabel}
+              readOnly={readOnly}
             />
 
             <TabBar tabs={tabs} active={tab} onChange={setTab} idPrefix="coord" />
@@ -482,7 +498,7 @@ export default function CoordinatorDashboard({ onClose }) {
           course={drawerCourse}
           summary={summaries[drawerCourse.id]}
           onClose={() => setDrawerCourseId(null)}
-          onOpenTeacherView={openTeacherView}
+          onOpenTeacherView={readOnly ? null : openTeacherView}
         />
       )}
     </div>

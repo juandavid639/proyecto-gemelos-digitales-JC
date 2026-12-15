@@ -19,7 +19,7 @@ function errorText(e) {
  * necesitan apoyo y por qué. Se genera en segundo plano (el panel vuelve a
  * consultar hasta que está listo) y como máximo una vez por semana.
  */
-export default function AiReportPanel({ semesterId, semesterLabel }) {
+export default function AiReportPanel({ semesterId, semesterLabel, readOnly = false }) {
   const [state, setState] = React.useState({ status: "idle" }); // idle | loading | ok | error
   const timerRef = React.useRef(null);
   const aliveRef = React.useRef(true);
@@ -72,7 +72,7 @@ export default function AiReportPanel({ semesterId, semesterLabel }) {
     URL.revokeObjectURL(url);
   };
 
-  const canRegenerate = state.nextAvailableAt ? new Date(state.nextAvailableAt) <= new Date() : true;
+  const canRegenerate = !readOnly && (state.nextAvailableAt ? new Date(state.nextAvailableAt) <= new Date() : true);
 
   if (!numeric) return null;
   return (
