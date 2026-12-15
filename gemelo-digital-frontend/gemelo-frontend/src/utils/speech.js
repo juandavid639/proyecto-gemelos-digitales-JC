@@ -1,10 +1,9 @@
 import { apiUrl, authHeaders } from "./api";
 
-// INTERRUPTOR TEMPORAL: en false, elSpeak NUNCA llama a /speech/tts
-// (ElevenLabs) y usa solo la voz gratuita del navegador (speechSynthesis).
-// Evita consumir tokens de ElevenLabs durante la etapa de ajustes con
-// recargas frecuentes. Volver a true para reactivar la voz de ElevenLabs.
-const ELEVENLABS_ENABLED = false;
+// Interruptor de ElevenLabs: en true, elSpeak usa /speech/tts y, si falla,
+// cae a la voz del navegador (speechSynthesis). Ponerlo en false para no
+// consumir créditos de ElevenLabs (p. ej. en etapas de ajustes con recargas).
+const ELEVENLABS_ENABLED = true;
 
 let _elCurrentAudio = null;
 let _elToken = 0;            // token monotonico: identifica la reproduccion vigente
