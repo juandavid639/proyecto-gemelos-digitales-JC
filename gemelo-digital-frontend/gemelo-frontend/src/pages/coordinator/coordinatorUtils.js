@@ -251,6 +251,11 @@ export function aggregateProfessors(courses, summaries, { lowContentTopics = LOW
         discussions: activities?.discussions ?? null,
         backlogPending: m.backlogPending,
         backlogOldestDays: m.backlogOldestDays,
+        finalAvailable: m.finalAvailable,
+        finalAvgPct: m.finalAvgPct,
+        finalWithGrade: m.finalWithGrade,
+        finalTotal: m.finalTotal,
+        finalReleased: m.finalReleased,
         lastAccess: t.lastAccess || null,
         cortesTotal: m.cortesTotal,
         cortesPublished: m.cortesPublished,
@@ -408,10 +413,16 @@ export function corteTooltip(period, corte) {
   if (!corte) return `Corte ${period}: no existe en el libro de calificaciones`;
   const meta = CORTE_STATUS_META[corte.status] || CORTE_STATUS_META.error;
   if (corte.status === "error") return `Corte ${period}: ${corte.error || meta.label}`;
-  const parts = [
-    `Corte ${period} · ${meta.label}`,
-    `${Math.round(Number(corte.pct || 0))}% con nota (${corte.studentsWithGrade ?? 0}/${corte.studentsTotal ?? 0})`,
-  ];
+  const parts = corte.source === "category"
+    ? [
+      `Corte ${period} · ${meta.label}`,
+      `Categoría "${corte.name}"${corte.weight != null ? ` (${Math.round(corte.weight)}%)` : ""}`,
+      `${Math.round(Number(corte.pct || 0))}% de avance de calificación (${corte.itemsComplete ?? 0}/${corte.itemsTotal ?? 0} actividades completas)`,
+    ]
+    : [
+      `Corte ${period} · ${meta.label}`,
+      `${Math.round(Number(corte.pct || 0))}% con nota (${corte.studentsWithGrade ?? 0}/${corte.studentsTotal ?? 0})`,
+    ];
   if (corte.dueDate) parts.push(`Fecha: ${fmtDate(corte.dueDate)}`);
   if (corte.isHidden) parts.push("Oculto para estudiantes");
   return parts.join(" · ");
@@ -420,18 +431,33 @@ export function corteTooltip(period, corte) {
 const num = (v) => (v == null ? "" : v);
 
 // ── Filas CSV (cada builder devuelve {headers, rows}) ───────────────────────
+/**
+ * Nota final calculada para los CSV: valor sobre 10 y un estado que explica
+ * por qué falta cuando no hay valor.
+ */
+export function finalGradeCsv(m) {
+  if (!m || m.finalAvailable == null) return { value: "", status: "Sin leer (actualiza el resumen)" };
+  if (m.finalAvailable === false) return { value: "", status: "No configurada en Brightspace" };
+  if (m.finalAvgPct == null) return { value: "", status: `Configurada sin notas (0/${m.finalTotal ?? 0})` };
+  return {
+    value: Number((m.finalAvgPct / 10).toFixed(1)),
+    status: `Disponible (${m.finalWithGrade}/${m.finalTotal} con nota, ${m.finalReleased ?? 0} publicadas)`,
+  };
+}
+
 export function buildProfessorCsv(professors) {
   const headers = [
     "Profesor", "Email", "Último acceso", "Curso", "Código",
-    "Corte 1", "Corte 2", "Corte 3", "Módulos", "Temas",
+    "Corte 1", "Corte 2", "Corte 3", "Nota final calculada (/10)", "Estado nota final", "Módulos", "Temas",
     "Tareas", "Quizzes", "Foros", "Entregas por calificar", "Días entrega más antigua",
   ];
   const rows = [];
   for (const p of professors || []) {
     for (const c of p.courses || []) {
+      const fg = finalGradeCsv(c);
       rows.push([
         p.name, p.email || "", c.lastAccess || p.lastAccess || "", c.name || "", c.code || "",
-        corteLabel(c.cortes?.[1]), corteLabel(c.cortes?.[2]), corteLabel(c.cortes?.[3]),
+        corteLabel(c.cortes?.[1]), corteLabel(c.cortes?.[2]), corteLabel(c.cortes?.[3]), fg.value, fg.status,
         num(c.modules), num(c.topics), num(c.assignments), num(c.quizzes), num(c.discussions),
         num(c.backlogPending), num(c.backlogOldestDays),
       ]);
@@ -443,14 +469,14 @@ export function buildProfessorCsv(professors) {
 export function buildCourseCsv(courses, summaries) {
   const headers = [
     "Curso", "Código", "Período", "Profesores", "Estudiantes", "Nota promedio (/10)",
-    "Nota final calculada (/10)", "Con nota final", "Notas finales publicadas",
+    "Nota final calculada (/10)", "Estado nota final", "Con nota final", "Notas finales publicadas",
     "Cobertura %", "En riesgo", "% en riesgo", "Corte 1", "Corte 2", "Corte 3",
     "Entregas por calificar", "Temas", "Estado",
   ];
   const rows = (courses || []).map((c) => {
     const m = courseMetrics(summaries?.[c.id] ?? summaries?.[String(c.id)]);
     if (m.state !== "ok") {
-      return [c.name || "", c.code || "", formatSemester(extractSemester(c)), "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+      return [c.name || "", c.code || "", formatSemester(extractSemester(c)), "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
         m.state === "error" ? `Error: ${m.error}` : "Sin cargar"];
     }
     return [
@@ -458,7 +484,8 @@ export function buildCourseCsv(courses, summaries) {
       m.teachers.map((t) => t.name).join("; "),
       num(m.students),
       m.avgPct != null ? Number((m.avgPct / 10).toFixed(1)) : "",
-      m.finalAvgPct != null ? Number((m.finalAvgPct / 10).toFixed(1)) : "",
+      finalGradeCsv(m).value,
+      finalGradeCsv(m).status,
       m.finalAvgPct != null ? `${m.finalWithGrade}/${m.finalTotal}` : "",
       num(m.finalReleased),
       m.avgCoverage != null ? Math.round(m.avgCoverage) : "",

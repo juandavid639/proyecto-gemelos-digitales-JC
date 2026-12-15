@@ -233,3 +233,18 @@ describe("calificación final calculada", () => {
     expect(k.finalCourses).toBe(2);
   });
 });
+
+describe("estado de la nota final en los CSV", () => {
+  it("explica por qué falta la nota final", async () => {
+    const { finalGradeCsv, buildProfessorCsv } = await import("./coordinatorUtils");
+    expect(finalGradeCsv({ finalAvailable: null })).toEqual({ value: "", status: "Sin leer (actualiza el resumen)" });
+    expect(finalGradeCsv({ finalAvailable: false }).status).toBe("No configurada en Brightspace");
+    expect(finalGradeCsv({ finalAvailable: true, finalAvgPct: null, finalTotal: 20 }).status).toBe("Configurada sin notas (0/20)");
+    expect(finalGradeCsv({ finalAvailable: true, finalAvgPct: 86, finalWithGrade: 28, finalTotal: 28, finalReleased: 0 }))
+      .toEqual({ value: 8.6, status: "Disponible (28/28 con nota, 0 publicadas)" });
+    const { headers, rows } = buildProfessorCsv([{ name: "Ana", courses: [{ name: "A", finalAvailable: true, finalAvgPct: 70, finalWithGrade: 1, finalTotal: 2, finalReleased: 1, cortes: {} }] }]);
+    expect(rows[0][headers.indexOf("Nota final calculada (/10)")]).toBe(7);
+    expect(rows[0][headers.indexOf("Estado nota final")]).toBe("Disponible (1/2 con nota, 1 publicadas)");
+    expect(rows[0].length).toBe(headers.length);
+  });
+});

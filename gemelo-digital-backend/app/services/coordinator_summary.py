@@ -23,6 +23,7 @@ import asyncio
 import copy
 import logging
 import re
+import unicodedata
 import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
@@ -35,7 +36,7 @@ from app.services.role_utils import (
     _extract_user_id,
     _is_student_role,
 )
-from app.services.text_utils import _extract_corte_period, _is_corte_item, _strip_html
+from app.services.text_utils import _strip_html
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -200,23 +201,93 @@ def student_ids_from_classlist(classlist: Iterable[Dict[str, Any]]) -> set:
     return out
 
 
-def pick_corte_items(grade_items: Iterable[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
-    """Un grade item por corte (1..3). Si hay varios para el mismo corte se
-    prefiere el primero visible para estudiantes."""
+#|---------- Detección de cortes ----------|
+# Revisado sobre 38 cursos reales de 202620. Los profesores arman los cortes de
+# dos formas: (a) CATEGORÍAS del libro de calificaciones ("Corte 1", "Primer
+# corte", "Corte Único"), la más común, y (b) un ÍTEM total (fórmula) llamado
+# "Corte 1", "CORTE UNO", "Nota Cierre Primer Corte", "corte1", "Corte I"...
+# Los ítems que solo MENCIONAN el corte ("Corte 2 - Quiz 4", "Taller primer
+# corte", "Caso corte 3", "C1 - Presentación") son actividades del corte, no el
+# corte: el nombre tiene que ser solo la etiqueta.
+_ORD_WORDS = {
+    "1": 1, "i": 1, "uno": 1, "primer": 1, "primero": 1, "1er": 1, "1ro": 1, "unico": 1,
+    "2": 2, "ii": 2, "dos": 2, "segundo": 2, "2do": 2,
+    "3": 3, "iii": 3, "tres": 3, "tercer": 3, "tercero": 3, "3er": 3, "3ro": 3,
+    "first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3,   # cursos de idiomas: "FIRST TERM"
+}
+_CORTE_LABEL_RE = re.compile(
+    r"^(?:nota\s+|total\s+|calificacion\s+|definitiva\s+)?(?:de\s+)?(?:cierre\s+)?(?:del?\s+)?"
+    r"(?:"
+    r"(?:corte|cohorte)\s*(?:n\s*)?(?P<a>[123]|i{1,3}|uno|dos|tres|unico)"
+    r"|(?P<b>primer|primero|segundo|tercer|tercero|1er|1ro|2do|3er|3ro)\s+(?:corte|cohorte)"
+    r"|c(?P<c>[123])"
+    r"|(?P<d>first|second|third|1st|2nd|3rd)\s+term"
+    r"|term\s*(?P<e>[123])"
+    r")"
+    r"(?:\s+(?:\d+(?:\s+\d+)?|final|definitivo|definitiva))*$"
+)
+
+
+def _norm_label(name: Any) -> str:
+    s = _strip_html(name) or ""
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\([^)]*\)", " ", s)          # "(30%)", "(Final)"
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def corte_label_period(name: Any) -> Optional[int]:
+    """Número de corte (1..3) si el nombre es SOLO la etiqueta de un corte."""
+    m = _CORTE_LABEL_RE.match(_norm_label(name))
+    if not m:
+        return None
+    word = m.group("a") or m.group("b") or m.group("c") or m.group("d") or m.group("e")
+    return _ORD_WORDS.get(word)
+
+
+def is_single_corte(name: Any) -> bool:
+    return "unico" in _norm_label(name).split()
+
+
+def pick_corte_items(
+    grade_items: Iterable[Dict[str, Any]],
+    categories: Iterable[Dict[str, Any]] = (),
+) -> Dict[int, Dict[str, Any]]:
+    """Un objeto de calificación por corte (1..3). Primero las categorías con
+    nombre de corte; si no hay, los ítems cuyo nombre es solo la etiqueta del
+    corte (se prefiere el visible y de tipo fórmula/calculado)."""
     by_period: Dict[int, Dict[str, Any]] = {}
+    for cat in categories:
+        if not isinstance(cat, dict) or cat.get("Id") is None:
+            continue
+        period = corte_label_period(cat.get("Name"))
+        if period in CORTE_PERIODS and period not in by_period:
+            by_period[period] = {**cat, "_kind": "category"}
+    if by_period:
+        return by_period
+
+    def rank(it):
+        return (it.get("IsHidden") is True, str(it.get("GradeType") or "") not in ("Formula", "Calculated"))
+
     for it in grade_items:
         if not isinstance(it, dict) or it.get("Id") is None:
             continue
-        name = it.get("Name")
-        if not _is_corte_item(name):
-            continue
-        period = _extract_corte_period(name)
+        period = corte_label_period(it.get("Name"))
         if period not in CORTE_PERIODS:
             continue
         cur = by_period.get(period)
-        if cur is None or (cur.get("IsHidden") is True and it.get("IsHidden") is not True):
-            by_period[period] = it
+        if cur is None or rank(it) < rank(cur):
+            by_period[period] = {**it, "_kind": "item"}
     return by_period
+
+
+def corte_children(category: Dict[str, Any], grade_items: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Actividades de una categoría-corte que cuentan para su avance: visibles y
+    sin bonos (si todas son ocultas o bonos, se usan todas)."""
+    cid = category.get("Id")
+    children = [it for it in grade_items if isinstance(it, dict) and it.get("CategoryId") == cid and it.get("Id") is not None]
+    useful = [it for it in children if it.get("IsHidden") is not True and "bono" not in _norm_label(it.get("Name")).split()]
+    return useful or children
 
 
 def summarize_corte(
@@ -243,6 +314,7 @@ def summarize_corte(
         "name": _strip_html(item.get("Name")) or f"Corte {period}",
         "dueDate": _iso(_aware(due)),
         "isHidden": item.get("IsHidden") is True,
+        "source": "item",
         "studentsTotal": total,
         "studentsWithGrade": len(graded),
         "pct": pct,
@@ -499,10 +571,17 @@ async def _sec_teachers(src, ou: int, shared: _Shared, now: datetime):
 
 async def _sec_grade_reporting(src, ou: int, shared: _Shared, now: datetime):
     grade_items = _rows(await src.grade_items(ou))
-    cortes = pick_corte_items(grade_items)
+    try:
+        categories = _rows(await src.grade_categories(ou))
+    except Exception:  # noqa: BLE001 — sin categorías: solo ítems
+        categories = []
+    cortes = pick_corte_items(grade_items, categories)
+    single = len(cortes) == 1 and is_single_corte(next(iter(cortes.values())).get("Name"))
     result: Dict[str, Any] = {
         "gradeItemsTotal": len(grade_items),
         "usesCortes": bool(cortes),
+        "cortesSource": (next(iter(cortes.values()))["_kind"] if cortes else None),
+        "singleCorte": single,
         "cortes": [],
         "missingCortes": [],
     }
@@ -552,20 +631,55 @@ async def _sec_grade_reporting(src, ou: int, shared: _Shared, now: datetime):
                     out.append({"User": {"Identifier": uid}, "GradeValue": gv})
         return out
 
+    async def _item_rows(item: Dict[str, Any]) -> List[Dict[str, Any]]:
+        try:
+            async with sem:
+                return _rows(await src.grade_values_for_item(ou, int(item["Id"])))
+        except Exception as item_err:  # noqa: BLE001
+            # Ítems de fórmula / calculados: la ruta por ítem no los admite.
+            logger.info(
+                "coordinator corte ou=%s item=%s: ruta por ítem falló (%s); se usan valores por estudiante",
+                ou, item.get("Id"), item_err,
+            )
+            by_student = await shared.get("values_by_student", _values_by_student)
+            return _rows_for_item(by_student, int(item["Id"]))
+
+    async def _category_corte(period: int, cat: Dict[str, Any]) -> Dict[str, Any]:
+        """Avance de un corte armado como categoría: promedio del % de
+        estudiantes calificados en cada actividad (la nota de la categoría
+        existe apenas hay UNA actividad calificada, por eso no sirve sola)."""
+        children = corte_children(cat, grade_items)
+        dues = [d for d in (_due_date_for_grade_item(it, due_by_folder) for it in children) if d]
+        due = max(dues) if dues else None
+        coverages, complete = [], 0
+        for it in children:
+            entry = summarize_corte(period, it, await _item_rows(it), student_ids, None, now)
+            coverages.append(entry["pct"])
+            complete += entry["pct"] >= CORTE_PUBLISHED_PCT
+        pct = round(sum(coverages) / len(coverages), 1) if coverages else 0.0
+        total = len(student_ids)
+        return {
+            "period": period,
+            "itemId": cat.get("Id"),
+            "name": _strip_html(cat.get("Name")) or f"Corte {period}",
+            "dueDate": _iso(_aware(due)),
+            "isHidden": False,
+            "source": "category",
+            "weight": cat.get("Weight"),
+            "itemsTotal": len(children),
+            "itemsComplete": complete,
+            "studentsTotal": total,
+            "studentsWithGrade": round(total * pct / 100.0) if total else 0,
+            "pct": pct,
+            "status": classify_corte_status(pct if children else None, due, now),
+        }
+
     async def _one(period: int, item: Dict[str, Any]):
         due = _due_date_for_grade_item(item, due_by_folder)
         try:
-            try:
-                async with sem:
-                    rows = await src.grade_values_for_item(ou, int(item["Id"]))
-            except Exception as item_err:  # noqa: BLE001
-                # Ítems de fórmula / calculados: la ruta por ítem no los admite.
-                logger.info(
-                    "coordinator corte ou=%s item=%s: ruta por ítem falló (%s); se usan valores por estudiante",
-                    ou, item.get("Id"), item_err,
-                )
-                by_student = await shared.get("values_by_student", _values_by_student)
-                rows = _rows_for_item(by_student, int(item["Id"]))
+            if item.get("_kind") == "category":
+                return await _category_corte(period, item)
+            rows = await _item_rows(item)
         except Exception as e:  # noqa: BLE001 — aislar el corte que falla
             logger.warning("coordinator gradeReporting ou=%s item=%s: %s", ou, item.get("Id"), e)
             return {
@@ -581,7 +695,7 @@ async def _sec_grade_reporting(src, ou: int, shared: _Shared, now: datetime):
     result["cortes"] = list(await asyncio.gather(
         *(_one(p, it) for p, it in sorted(cortes.items()))
     ))
-    result["missingCortes"] = [p for p in CORTE_PERIODS if p not in cortes]
+    result["missingCortes"] = [] if single else [p for p in CORTE_PERIODS if p not in cortes]
     return result
 
 
@@ -898,6 +1012,9 @@ class BrightspaceSummarySource:
 
     async def grade_items(self, ou: int):
         return await self.bs.list_grade_items(ou)
+
+    async def grade_categories(self, ou: int):
+        return await self.bs.list_grade_categories(ou)
 
     async def grade_values_for_item(self, ou: int, item_id: int):
         return await self.bs.list_grade_values_for_item(ou, item_id)

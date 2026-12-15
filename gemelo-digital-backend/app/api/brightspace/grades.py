@@ -30,6 +30,17 @@ async def brightspace_grade_items(request: Request, org_unit_id: int):
     return JSONResponse(status_code=status, content=data)
 
 
+@router.get("/brightspace/course/{org_unit_id}/grades/categories")
+async def brightspace_grade_categories(request: Request, org_unit_id: int):
+    """Categorías del libro de calificaciones (muchos cursos arman los cortes así)."""
+    token, err = _require_token_from_request(request)
+    if err:
+        return err
+    url = f"{BRIGHTSPACE_BASE_URL}/d2l/api/le/{LE_VERSION}/{org_unit_id}/grades/categories/"
+    status, data = await _bs_get(url, _auth_headers(token))
+    return JSONResponse(status_code=status, content=data)
+
+
 @router.get("/brightspace/course/{org_unit_id}/grades/student/{user_id}")
 async def brightspace_grade_values(request: Request, org_unit_id: int, user_id: int):
     token, err = _require_token_from_request(request)

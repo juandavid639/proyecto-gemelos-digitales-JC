@@ -102,16 +102,23 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
             <Block title="Reporte de notas por corte">
               {sectionError(gr) ? <SectionError message={sectionError(gr)} /> : gr && !gr.usesCortes ? (
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  El libro de calificaciones no tiene ítems de corte ({gr.gradeItemsTotal} ítems en total).
+                  El libro de calificaciones no está organizado por cortes: no hay categorías ni ítems totales
+                  llamados «Corte 1/2/3» ({gr.gradeItemsTotal} ítems en total).
                 </div>
               ) : gr ? (
                 <>
+                  <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
+                    {gr.cortesSource === "category"
+                      ? "Cortes armados como categorías del libro de calificaciones: el avance es el promedio de estudiantes calificados en las actividades de cada corte."
+                      : "Cortes armados como ítems totales del libro de calificaciones."}
+                    {gr.singleCorte ? " El curso usa un corte único." : ""}
+                  </div>
                   <div style={{ overflowX: "auto" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse" }}>
                       <thead>
                         <tr style={{ background: "var(--bg)" }}>
                           <th scope="col" style={thStyle}>Corte</th>
-                          <th scope="col" style={thStyle}>Ítem</th>
+                          <th scope="col" style={thStyle}>{gr.cortesSource === "category" ? "Categoría" : "Ítem"}</th>
                           <th scope="col" style={thStyle}>Fecha</th>
                           <th scope="col" style={{ ...thStyle, textAlign: "right" }}>Con nota</th>
                           <th scope="col" style={thStyle}>Estado</th>
@@ -123,10 +130,12 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
                           return (
                             <tr key={p} style={{ borderTop: "1px solid var(--border)" }}>
                               <td style={tdStyle}><CorteChip period={p} corte={c || null} /></td>
-                              <td style={tdStyle}>{c ? c.name : <span style={{ color: "var(--muted)" }}>No existe</span>}</td>
+                              <td style={tdStyle}>{c ? c.name : <span style={{ color: "var(--muted)" }}>{gr.singleCorte ? "—" : "No existe"}</span>}</td>
                               <td style={tdStyle}>{c?.dueDate ? fmtDate(c.dueDate) : "—"}</td>
                               <td style={{ ...tdStyle, textAlign: "right", fontFamily: "var(--font-mono)" }}>
-                                {c && c.status !== "error" ? `${c.studentsWithGrade}/${c.studentsTotal}` : "—"}
+                                {c && c.status !== "error"
+                                  ? (c.source === "category" ? `${Math.round(c.pct)}% · ${c.itemsComplete}/${c.itemsTotal} act.` : `${c.studentsWithGrade}/${c.studentsTotal}`)
+                                  : "—"}
                               </td>
                               <td style={{ ...tdStyle, fontSize: 11 }}>
                                 {c ? (c.status === "error" ? c.error : (CORTE_STATUS_META[c.status]?.label || c.status)) : "—"}

@@ -69,6 +69,49 @@ class TestGradeValues:
         assert picked[2]["Id"] == 4
         assert 3 not in picked
 
+    # Nombres reales de 38 cursos de 202620
+    def test_etiquetas_de_corte_reales(self):
+        cortes = {
+            "Corte 1": 1, "PRIMER CORTE": 1, "Primer corte ": 1, "CORTE UNO": 1, "Nota Cierre Primer Corte": 1,
+            "corte1": 1, "Corte I": 1, "Corte Único": 1, "Corte 1 (30%)": 1, "SEGUNDO CORTE": 2, "2DO CORTE": 2,
+            "Corte II": 2, "Tercer corte": 3, "Total Corte 1": 1, "Total Corte 3": 3, "DEFINITIVA CORTE 1": 1, "FIRST TERM": 1, "SECOND TERM": 2, "THIRD TERM": 3, "Corte III": 3, "Corte 3 - 0.35 (Final)": 3,
+        }
+        for name, period in cortes.items():
+            assert cs.corte_label_period(name) == period, name
+        actividades = [
+            "Corte 2 - Quiz 4", "Corte 3 - Q6", "Taller primer corte", "Parcial primer corte", "Caso corte 3",
+            "Clase Corte 3", "Trabajo en clase (C1)", "C1 - Presentación herramientas", "1 parcial 1 corte",
+            "Taller Práctico 2do Corte", "EXAMEN DEL PRIMER CORTE", "Trabajos Corte 1", "Quiz Corte 1",
+            "NOTA DEFINITIVA", "Notas finales", "Parcial 1", "ENTREGA INDICADORES SEGUNDO CORTE",
+        ]
+        for name in actividades:
+            assert cs.corte_label_period(name) is None, name
+
+    def test_categorias_de_corte_tienen_prioridad(self):
+        cats = [{"Id": 10, "Name": "Corte 1", "Weight": 30}, {"Id": 11, "Name": "Trabajos Corte 2"}, {"Id": 12, "Name": "Corte 2"}]
+        items = [{"Id": 1, "Name": "Corte 1", "GradeType": "Formula"}, {"Id": 2, "Name": "Quiz 1", "CategoryId": 10}]
+        picked = cs.pick_corte_items(items, cats)
+        assert picked[1]["Id"] == 10 and picked[1]["_kind"] == "category"
+        assert picked[2]["Id"] == 12 and 3 not in picked
+
+    def test_item_total_prefiere_formula_visible(self):
+        items = [
+            {"Id": 1, "Name": "Corte 2 - Quiz 4"},
+            {"Id": 2, "Name": "Corte 2", "GradeType": "Numeric"},
+            {"Id": 3, "Name": "Corte 2", "GradeType": "Formula"},
+        ]
+        picked = cs.pick_corte_items(items)
+        assert picked[2]["Id"] == 3 and picked[2]["_kind"] == "item"
+
+    def test_actividades_de_una_categoria_sin_bonos_ni_ocultas(self):
+        items = [
+            {"Id": 1, "Name": "Quiz 1", "CategoryId": 10},
+            {"Id": 2, "Name": "Bono 1", "CategoryId": 10},
+            {"Id": 3, "Name": "Taller", "CategoryId": 10, "IsHidden": True},
+            {"Id": 4, "Name": "Otro", "CategoryId": 11},
+        ]
+        assert [i["Id"] for i in cs.corte_children({"Id": 10}, items)] == [1]
+
     def test_student_ids_filtra_roles(self):
         cl = [
             {"Identifier": "1", "ClasslistRoleDisplayName": "Estudiante"},
@@ -323,6 +366,40 @@ class TestBuildSummary:
                 raise RuntimeError("Brightspace error 403 en y")
         out = await cs.build_course_summary(TodoFalla(), 1, now=NOW)
         assert all(c["status"] == "error" for c in out["gradeReporting"]["cortes"])
+
+    async def test_cortes_por_categoria_miden_el_avance_de_sus_actividades(self):
+        class PorCategoria(FakeSource):
+            async def grade_items(self, ou):
+                self._hit("grade_items")
+                return [
+                    {"Id": 21, "Name": "Quiz 1", "CategoryId": 10},
+                    {"Id": 22, "Name": "Taller 1", "CategoryId": 10},
+                    {"Id": 23, "Name": "Quiz 2", "CategoryId": 11},
+                ]
+
+            async def grade_categories(self, ou):
+                return [{"Id": 10, "Name": "Corte 1", "Weight": 30}, {"Id": 11, "Name": "Segundo corte", "Weight": 35}]
+
+            async def grade_values_for_item(self, ou, item_id):
+                self._hit("values")
+                both = [{"User": {"Identifier": "1"}, "GradeValue": {"PointsNumerator": 4}},
+                        {"User": {"Identifier": "2"}, "GradeValue": {"PointsNumerator": 3}}]
+                return both if item_id == 21 else both[:1] if item_id == 22 else []
+
+        gr = (await cs.build_course_summary(PorCategoria(), 1, now=NOW))["gradeReporting"]
+        assert gr["usesCortes"] is True and gr["cortesSource"] == "category" and gr["missingCortes"] == [3]
+        c1, c2 = gr["cortes"]
+        assert c1["source"] == "category" and c1["itemsTotal"] == 2 and c1["itemsComplete"] == 1
+        assert c1["pct"] == 75.0 and c1["status"] == "parcial" and c1["weight"] == 30
+        assert c2["period"] == 2 and c2["pct"] == 0.0 and c2["status"] == "pendiente"
+
+    async def test_corte_unico_no_marca_cortes_faltantes(self):
+        class Unico(FakeSource):
+            async def grade_categories(self, ou):
+                return [{"Id": 10, "Name": "Corte Único", "Weight": 100}]
+
+        gr = (await cs.build_course_summary(Unico(), 1, now=NOW))["gradeReporting"]
+        assert gr["singleCorte"] is True and gr["missingCortes"] == []
 
     async def test_timeout_de_seccion(self):
         class Slow(FakeSource):
