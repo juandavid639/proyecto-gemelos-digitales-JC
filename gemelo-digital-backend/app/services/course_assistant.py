@@ -31,9 +31,9 @@ logger = logging.getLogger("uvicorn.error")
 #|---------- Parámetros ----------|
 CONTEXT_TTL_S = 600.0          # contexto del curso reutilizado 10 min
 CONTEXT_CACHE_MAX = 200
-MAX_TOKENS = 8000              # tope de la respuesta (chat: respuestas cortas)
+MAX_TOKENS = 2000              # tope de la respuesta (chat: respuestas cortas y rápidas)
 EFFORT = "low"                 # chat: esfuerzo bajo es suficiente y más barato
-MAX_TOOL_ROUNDS = 4            # vueltas de herramientas por pregunta
+MAX_TOOL_ROUNDS = 2            # vueltas de herramientas por pregunta
 HISTORY_MAX_TURNS = 12
 HISTORY_MAX_CHARS = 4000
 QUESTION_MAX_CHARS = 2000
@@ -52,12 +52,17 @@ Cómo leer los datos:
 - Por privacidad, los estudiantes pueden aparecer con un alias como E-001. Escribe el alias exactamente así (el sistema lo cambia por el nombre real al mostrar tu respuesta) y nunca intentes adivinar el nombre.
 
 Herramientas:
-- `detalle_estudiante`: notas por ítem, pendientes, resultados de aprendizaje, proyección y ruta sugerida de un estudiante. Úsala cuando pregunten por alguien en particular.
+- `detalle_estudiante`: notas por ítem, pendientes, resultados de aprendizaje, proyección y ruta sugerida de UN estudiante. Úsala solo si preguntan por alguien en particular y el dato no está en `estudiantes`.
 - `resultados_aprendizaje`: desempeño y cobertura por resultado de aprendizaje (RA) del curso.
-- Si con los datos del contexto basta, responde sin herramientas.
+- Para listas, rankings o comparaciones de estudiantes (riesgo, notas bajas, quién va mejor) usa SOLO las métricas de `estudiantes`; nunca pidas el detalle de varios estudiantes.
+- Si con los datos del contexto basta, responde sin herramientas. Como máximo 3 consultas por pregunta.
 
 Cómo responder:
-- En español, claro y directo. Por defecto responde en pocas líneas (hasta unas 200 palabras); extiéndete solo si te piden un informe o detalle.
+- En español, breve y al grano: por defecto máximo 100 palabras (una frase de respuesta y hasta 4 viñetas). Extiéndete solo si piden explícitamente un informe o más detalle.
+- Empieza directamente con la respuesta: sin saludos, sin repetir la pregunta, sin introducciones ni conclusiones de cortesía.
+- Incluye solo lo que responde la pregunta y lo que el profesor puede accionar; omite datos de contexto que no cambian la decisión.
+- Si la lista es larga, muestra los 3 a 5 casos más relevantes con una sola cifra clave cada uno y di cuántos hay en total.
+- Recomendaciones: como máximo 2, de una línea cada una.
 - Basa cada afirmación en los datos. Si un dato no está, dilo y sugiere dónde revisarlo en el tablero; nunca inventes nombres, notas ni fechas.
 - Cuando nombres estudiantes, incluye la cifra que justifica la mención (por ejemplo, desempeño y cobertura).
 - Si te piden recomendaciones, que sean acciones concretas que el profesor pueda hacer en Brightspace o con sus estudiantes.
@@ -165,6 +170,24 @@ def _student_names(context: Dict[str, Any]) -> List[str]:
     return names
 
 
+def _risk_students(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Estudiantes de las listas de riesgo ({nombre, userId}): respaldo para
+    `detalle_estudiante` cuando el curso aún no tiene métricas sincronizadas."""
+    out: Dict[Any, Dict[str, Any]] = {}
+    risk_lists = [
+        (context.get("resumenCurso") or {}).get("studentsAtRisk"),
+        ((context.get("resumenDocente") or {}).get("risk") or {}).get("studentsAtRisk"),
+    ]
+    for lst in risk_lists:
+        for s in lst if isinstance(lst, list) else []:
+            if not isinstance(s, dict) or s.get("userId") is None:
+                continue
+            name = next((s.get(k) for k in ("displayName", "name", "nombre") if s.get(k)), None)
+            if name:
+                out.setdefault(s["userId"], {"nombre": name, "userId": s["userId"]})
+    return list(out.values())
+
+
 async def _safe(coro, label: str, ou: int):
     try:
         return await coro
@@ -215,7 +238,8 @@ async def build_course_context(src, svc, ou: int, *, pseudonymize: bool = True, 
     sent = pseudo.obj(data)
     sent["curso"]["orgUnitId"] = ou_id  # el id del curso no es un dato personal
     text = json.dumps(sent, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    ctx = CourseContext(text=text, students=students if isinstance(students, list) else [], pseudo=pseudo, data=data)
+    tool_students = students if isinstance(students, list) and students else _risk_students(data)
+    ctx = CourseContext(text=text, students=tool_students, pseudo=pseudo, data=data)
     if len(_CONTEXT_CACHE) >= CONTEXT_CACHE_MAX:
         _CONTEXT_CACHE.clear()
     _CONTEXT_CACHE[key] = (now_m, ctx)

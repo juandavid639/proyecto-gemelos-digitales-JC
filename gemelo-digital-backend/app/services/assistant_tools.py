@@ -15,7 +15,11 @@ from app.services.assistant_privacy import Pseudonymizer
 
 logger = logging.getLogger("uvicorn.error")
 
-TOOL_RESULT_MAX_CHARS = 12000
+# Cada resultado vuelve a Claude como tokens de entrada en las vueltas
+# siguientes: se mantiene corto para que la respuesta llegue rápido.
+TOOL_RESULT_MAX_CHARS = 6000
+TOOL_LIST_MAX_ITEMS = 12          # listas largas (ítems, RA): primeros N + total
+MAX_TOOL_CALLS_PER_QUESTION = 3   # en producción llegó a pedir el detalle de decenas de estudiantes
 
 TOOLS: List[Dict[str, Any]] = [
     {
@@ -23,7 +27,8 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Devuelve el detalle de UN estudiante del curso: desempeño y cobertura, ítems calificados, "
             "pendientes y vencidos con su nota, desempeño por resultado de aprendizaje, proyección y ruta "
-            "sugerida. Úsala cuando pregunten por un estudiante concreto o por sus notas por ítem o corte."
+            "sugerida. Úsala SOLO cuando pregunten por un estudiante concreto y el dato no esté en las "
+            "métricas del contexto. Nunca la uses para listar o comparar varios estudiantes."
         ),
         "input_schema": {
             "type": "object",
@@ -79,8 +84,20 @@ def _trim_twin(twin: Dict[str, Any]) -> Dict[str, Any]:
     return {k: twin.get(k) for k in keep if isinstance(twin, dict) and twin.get(k) is not None}
 
 
+def _compact(value: Any) -> Any:
+    """Recorta listas largas a TOOL_LIST_MAX_ITEMS (con el total) en todo el árbol."""
+    if isinstance(value, dict):
+        return {k: _compact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        items = [_compact(v) for v in value[:TOOL_LIST_MAX_ITEMS]]
+        if len(value) > TOOL_LIST_MAX_ITEMS:
+            items.append(f"(+{len(value) - TOOL_LIST_MAX_ITEMS} más)")
+        return items
+    return value
+
+
 def _dump(value: Any) -> str:
-    text = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+    text = json.dumps(_compact(value), ensure_ascii=False, default=str, separators=(",", ":"))
     if len(text) > TOOL_RESULT_MAX_CHARS:
         text = text[:TOOL_RESULT_MAX_CHARS] + '…"(recortado)"'
     return text
@@ -103,11 +120,19 @@ class CourseTools:
         self.students = students if isinstance(students, list) else []
         self.pseudo = pseudo
         self.ra_provider = ra_provider
+        self.calls = 0
 
     async def run(self, name: str, tool_input: Any) -> Tuple[str, bool]:
         """(contenido del tool_result, is_error). Nunca lanza."""
         if not isinstance(tool_input, dict):
             return "Entrada inválida para la herramienta.", True
+        self.calls += 1
+        if self.calls > MAX_TOOL_CALLS_PER_QUESTION:
+            return (
+                "Límite de consultas alcanzado para esta pregunta. Responde con los datos que ya tienes "
+                "(las métricas por estudiante del contexto) sin pedir más detalles.",
+                True,
+            )
         try:
             if name == "detalle_estudiante":
                 return await self._student(tool_input)

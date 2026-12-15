@@ -115,7 +115,8 @@ class TestContexto:
         monkeypatch.setattr(ca, "_student_metrics_sync", boom)
         ctx = await ca.build_course_context(FakeSrc(), FakeSvc(), 7)
         data = json.loads(ctx.text)
-        assert "error" in data["estudiantes"] and ctx.students == []
+        assert "error" in data["estudiantes"]
+        assert ctx.students == ca._risk_students(ctx.data)  # respaldo: listas de riesgo
         assert data["curso"]["codigo"] == "FIN-01"
 
 
@@ -180,6 +181,34 @@ class TestHerramientas:
         assert (await CourseTools(FakeSvc(), 7, ESTUDIANTES, p).run("otra", {}))[1] is True
         content, err = await CourseTools(Boom(), 7, ESTUDIANTES, p).run("detalle_estudiante", {"estudiante": "pena"})
         assert err and "No se pudo" in content
+
+    async def test_limite_de_consultas_por_pregunta(self):
+        """En producción pidió el detalle de decenas de estudiantes (100k tokens)."""
+        from app.services.assistant_tools import MAX_TOOL_CALLS_PER_QUESTION
+        svc = FakeSvc()
+        tools = CourseTools(svc, 7, ESTUDIANTES, NoopPseudonymizer())
+        for _ in range(MAX_TOOL_CALLS_PER_QUESTION):
+            assert (await tools.run("detalle_estudiante", {"estudiante": "Santiago"}))[1] is False
+        content, err = await tools.run("detalle_estudiante", {"estudiante": "Santiago"})
+        assert err and "Límite" in content
+        assert len(svc.twins) == MAX_TOOL_CALLS_PER_QUESTION
+
+    def test_sin_metricas_busca_en_las_listas_de_riesgo(self):
+        from app.services.course_assistant import _risk_students
+        ctx = {
+            "resumenCurso": {"studentsAtRisk": [{"userId": 5, "displayName": "ESPINEL.MARTINEZ, SANTIAGO"}]},
+            "resumenDocente": {"risk": {"studentsAtRisk": [{"userId": 5, "displayName": "ESPINEL.MARTINEZ, SANTIAGO"}, {"name": "sin id"}]}},
+        }
+        st = _risk_students(ctx)
+        assert st == [{"nombre": "ESPINEL.MARTINEZ, SANTIAGO", "userId": 5}]
+        p = Pseudonymizer([s["nombre"] for s in st])
+        assert [s["userId"] for s in match_students("Santiago Espinel", st, p)] == [5]
+
+    def test_listas_largas_se_recortan(self):
+        from app.services.assistant_tools import TOOL_LIST_MAX_ITEMS, _dump
+        data = json.loads(_dump({"items": list(range(TOOL_LIST_MAX_ITEMS + 30))}))
+        assert len(data["items"]) == TOOL_LIST_MAX_ITEMS + 1
+        assert data["items"][-1] == "(+30 más)"
 
 
 # ── Conversación y parámetros ────────────────────────────────────────────────
