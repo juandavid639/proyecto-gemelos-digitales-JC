@@ -23,7 +23,6 @@ import asyncio
 import copy
 import logging
 import re
-import unicodedata
 import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
@@ -36,7 +35,7 @@ from app.services.role_utils import (
     _extract_user_id,
     _is_student_role,
 )
-from app.services.text_utils import _strip_html
+from app.services.text_utils import _strip_html, corte_label_period, is_single_corte
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -209,46 +208,6 @@ def student_ids_from_classlist(classlist: Iterable[Dict[str, Any]]) -> set:
 # Los ítems que solo MENCIONAN el corte ("Corte 2 - Quiz 4", "Taller primer
 # corte", "Caso corte 3", "C1 - Presentación") son actividades del corte, no el
 # corte: el nombre tiene que ser solo la etiqueta.
-_ORD_WORDS = {
-    "1": 1, "i": 1, "uno": 1, "primer": 1, "primero": 1, "1er": 1, "1ro": 1, "unico": 1,
-    "2": 2, "ii": 2, "dos": 2, "segundo": 2, "2do": 2,
-    "3": 3, "iii": 3, "tres": 3, "tercer": 3, "tercero": 3, "3er": 3, "3ro": 3,
-    "first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3,   # cursos de idiomas: "FIRST TERM"
-}
-_CORTE_LABEL_RE = re.compile(
-    r"^(?:nota\s+|total\s+|calificacion\s+|definitiva\s+)?(?:de\s+)?(?:cierre\s+)?(?:del?\s+)?"
-    r"(?:"
-    r"(?:corte|cohorte)\s*(?:n\s*)?(?P<a>[123]|i{1,3}|uno|dos|tres|unico)"
-    r"|(?P<b>primer|primero|segundo|tercer|tercero|1er|1ro|2do|3er|3ro)\s+(?:corte|cohorte)"
-    r"|c(?P<c>[123])"
-    r"|(?P<d>first|second|third|1st|2nd|3rd)\s+term"
-    r"|term\s*(?P<e>[123])"
-    r")"
-    r"(?:\s+(?:\d+(?:\s+\d+)?|final|definitivo|definitiva))*$"
-)
-
-
-def _norm_label(name: Any) -> str:
-    s = _strip_html(name) or ""
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
-    s = re.sub(r"\([^)]*\)", " ", s)          # "(30%)", "(Final)"
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    return " ".join(s.split())
-
-
-def corte_label_period(name: Any) -> Optional[int]:
-    """Número de corte (1..3) si el nombre es SOLO la etiqueta de un corte."""
-    m = _CORTE_LABEL_RE.match(_norm_label(name))
-    if not m:
-        return None
-    word = m.group("a") or m.group("b") or m.group("c") or m.group("d") or m.group("e")
-    return _ORD_WORDS.get(word)
-
-
-def is_single_corte(name: Any) -> bool:
-    return "unico" in _norm_label(name).split()
-
-
 def pick_corte_items(
     grade_items: Iterable[Dict[str, Any]],
     categories: Iterable[Dict[str, Any]] = (),
@@ -286,7 +245,7 @@ def corte_children(category: Dict[str, Any], grade_items: Iterable[Dict[str, Any
     sin bonos (si todas son ocultas o bonos, se usan todas)."""
     cid = category.get("Id")
     children = [it for it in grade_items if isinstance(it, dict) and it.get("CategoryId") == cid and it.get("Id") is not None]
-    useful = [it for it in children if it.get("IsHidden") is not True and "bono" not in _norm_label(it.get("Name")).split()]
+    useful = [it for it in children if it.get("IsHidden") is not True and "bono" not in _strip_html(it.get("Name")).lower().split()]
     return useful or children
 
 

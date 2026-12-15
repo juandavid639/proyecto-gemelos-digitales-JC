@@ -194,6 +194,22 @@ describe("detectCortePeriod", () => {
     expect(detectCortePeriod("Tercer Corte")).toBe(3);
     expect(detectCortePeriod("Corte dos")).toBe(2);
   });
+  it("reconoce los formatos reales de 202620", () => {
+    expect(detectCortePeriod("CORTE UNO")).toBe(1);
+    expect(detectCortePeriod("Total Corte 2")).toBe(2);
+    expect(detectCortePeriod("Nota Cierre Primer Corte")).toBe(1);
+    expect(detectCortePeriod("DEFINITIVA CORTE 3")).toBe(3);
+    expect(detectCortePeriod("Corte III")).toBe(3);
+    expect(detectCortePeriod("Corte Único")).toBe(1);
+    expect(detectCortePeriod("SECOND TERM")).toBe(2);
+    expect(detectCortePeriod("Corte 1 (30%)")).toBe(1);
+  });
+  it("NO toma como corte las categorías o actividades que solo lo mencionan", () => {
+    expect(detectCortePeriod("Trabajos Corte 1")).toBeNull();
+    expect(detectCortePeriod("Quiz Corte 2")).toBeNull();
+    expect(detectCortePeriod("Taller primer corte")).toBeNull();
+    expect(detectCortePeriod("Corte 2 - Quiz 4")).toBeNull();
+  });
   it("NO detecta 'C1 - Tareas' (conflicto con categorías reales)", () => {
     expect(detectCortePeriod("C1 - Tareas")).toBeNull();
     expect(detectCortePeriod("Quizzes")).toBeNull();

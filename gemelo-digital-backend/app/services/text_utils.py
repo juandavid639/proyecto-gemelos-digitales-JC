@@ -12,6 +12,7 @@ de negocio (gradebook, escalas, riesgo).
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Optional
 
 
@@ -68,57 +69,64 @@ def _looks_like_not_submitted(comment_html: Any) -> bool:
     return any(p in txt for p in patterns)
 
 
-#|---------- Deteccion de columnas "Corte" (agregados de corte evaluativo) ----------|
-
-# Detecta nombres de ítems que son totales de corte (Corte 1/2/3, C1, Primer Corte, etc.)
-# Estos se muestran pero NO se cuentan en promedios ponderados (doble conteo).
-_CORTE_REGEX = re.compile(
-    r"(?:^|\s|_|-)"
+#|---------- Deteccion de cortes evaluativos ----------|
+# Regla única para todo el proyecto (gemelo del estudiante, libro de
+# calificaciones y vista de coordinador). Revisada sobre 38 cursos reales de
+# 202620: un ítem o categoría es un CORTE solo si su nombre es la etiqueta del
+# corte ("Corte 1", "PRIMER CORTE", "CORTE UNO", "Total Corte 1", "Nota Cierre
+# Primer Corte", "DEFINITIVA CORTE 1", "Corte I", "Corte Único", "FIRST TERM").
+# Las actividades que solo MENCIONAN el corte ("Corte 2 - Quiz 4", "Taller
+# primer corte", "Caso corte 3", "C1 - Presentación") son actividades normales
+# y SÍ cuentan en promedios y cobertura.
+_CORTE_ORDINALS = {
+    "1": 1, "i": 1, "uno": 1, "primer": 1, "primero": 1, "primera": 1, "1er": 1, "1ro": 1, "unico": 1,
+    "2": 2, "ii": 2, "dos": 2, "segundo": 2, "segunda": 2, "2do": 2,
+    "3": 3, "iii": 3, "tres": 3, "tercer": 3, "tercero": 3, "tercera": 3, "3er": 3, "3ro": 3,
+    "first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3,   # cursos de idiomas: "FIRST TERM"
+}
+_CORTE_LABEL_RE = re.compile(
+    r"^(?:nota\s+|total\s+|calificacion\s+|definitiva\s+)?(?:de\s+)?(?:cierre\s+)?(?:del?\s+)?"
     r"(?:"
-    r"c(?:ohor?te|orte)?\s*(?:n[°º]?\s*)?([123]|i{1,3})"
-    r"|"
-    r"(primer|segund[oa]|tercer)\s+(?:cohor?te|corte)"
-    r"|"
-    r"([123])(?:er|do|ro)?\s+(?:cohor?te|corte)"
+    r"(?:corte|cohorte)\s*(?:n\s*)?(?P<a>[123]|i{1,3}|uno|dos|tres|unico)"
+    r"|(?P<b>primer|primero|primera|segundo|segunda|tercer|tercero|tercera|1er|1ro|2do|3er|3ro)\s+(?:corte|cohorte)"
+    r"|c(?P<c>[123])"
+    r"|(?P<d>first|second|third|1st|2nd|3rd)\s+term"
+    r"|term\s*(?P<e>[123])"
     r")"
-    r"(?:\s|$|:|_|-)",
-    re.IGNORECASE,
+    r"(?:\s+(?:\d+(?:\s+\d+)?|final|total|definitivo|definitiva))*$"
 )
 
 
-def _is_corte_item(name: Any) -> bool:
-    """True si el nombre del ítem corresponde a un total de corte evaluativo."""
+def _norm_corte_label(name: Any) -> str:
     s = _strip_html(name)
-    if not s:
-        return False
-    return bool(_CORTE_REGEX.search(s))
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\([^)]*\)", " ", s)          # "(30%)", "(Final)"
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def corte_label_period(name: Any) -> Optional[int]:
+    """Número de corte (1..3) si el nombre es SOLO la etiqueta de un corte."""
+    m = _CORTE_LABEL_RE.match(_norm_corte_label(name))
+    if not m:
+        return None
+    word = m.group("a") or m.group("b") or m.group("c") or m.group("d") or m.group("e")
+    return _CORTE_ORDINALS.get(word)
+
+
+def is_single_corte(name: Any) -> bool:
+    return "unico" in _norm_corte_label(name).split()
+
+
+def _is_corte_item(name: Any) -> bool:
+    """True si el ítem es el total de un corte evaluativo (se muestra, pero no
+    cuenta en promedios ni cobertura para no sumar dos veces sus componentes)."""
+    return corte_label_period(name) is not None
 
 
 def _extract_corte_period(name: Any) -> Optional[int]:
-    """Extrae el número de corte (1, 2, 3) del nombre del ítem. None si no es corte."""
-    s = _strip_html(name)
-    if not s:
-        return None
-    m = _CORTE_REGEX.search(s)
-    if not m:
-        return None
-    g1, g2, g3 = m.group(1), m.group(2), m.group(3)
-    if g1:
-        g1 = g1.lower()
-        if g1 == "i":   return 1
-        if g1 == "ii":  return 2
-        if g1 == "iii": return 3
-        try:   return int(g1)
-        except Exception: return None
-    if g2:
-        g2 = g2.lower()
-        if g2.startswith("primer"):  return 1
-        if g2.startswith("segund"):  return 2
-        if g2.startswith("tercer"):  return 3
-    if g3:
-        try:   return int(g3)
-        except Exception: return None
-    return None
+    """Número de corte (1, 2, 3) del ítem. None si no es un total de corte."""
+    return corte_label_period(name)
 
 
 def _text_has_no_submission_signal(text: Any) -> bool:

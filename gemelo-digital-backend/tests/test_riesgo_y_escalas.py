@@ -342,6 +342,12 @@ class TestItemsCorte:
             ("Cohorte 3", 3),
             ("<p>Corte 2</p>", 2),
             ("Corte N° 1", 1),
+            ("CORTE UNO", 1),
+            ("Total Corte 2", 2),
+            ("DEFINITIVA CORTE 3", 3),
+            ("Nota Cierre Primer Corte", 1),
+            ("Corte Único", 1),
+            ("SECOND TERM", 2),
         ],
     )
     def test_detecta_cortes_y_su_periodo(self, nombre, periodo):
@@ -350,7 +356,12 @@ class TestItemsCorte:
 
     @pytest.mark.parametrize(
         "nombre",
-        ["Taller 1", "Parcial 2", "Ejercicio 3", "C.1.1 Ensayo", "Caso 1", "Quiz final", "", None],
+        [
+            "Taller 1", "Parcial 2", "Ejercicio 3", "C.1.1 Ensayo", "Caso 1", "Quiz final", "", None,
+            # Actividades que mencionan el corte (cursos reales de 202620): SÍ cuentan
+            "Corte 2 - Quiz 4", "Taller primer corte", "Caso corte 3", "Clase Corte 3",
+            "C1 - Presentación herramientas", "EXAMEN DEL PRIMER CORTE", "Taller Práctico 2do Corte",
+        ],
     )
     def test_no_confunde_items_normales(self, nombre):
         assert _is_corte_item(nombre) is False

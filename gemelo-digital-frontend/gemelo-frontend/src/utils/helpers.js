@@ -424,29 +424,48 @@ export function parseFormulaReferences(formula) {
  *      showing an empty group (pattern common when course uses a Formula
  *      item that Brightspace doesn't expose the formula text for).
  */
-// Match a category/item name against the set of accepted "corte" labels
-// and return the period number (1..4) if it matches, else null. Patterns:
-//   - "Corte 1", "CORTE 2"
-//   - "Primer corte", "Segundo corte", "Tercer corte", "Cuarto corte"
-//   - "Corte uno", "Corte dos", "Corte tres", "Corte cuatro"
-//
-// Intentionally does NOT match "C1"/"C2" because those conflict with
-// real category names like "C1 - Tareas" that aren't grading periods.
+// Regla de cortes igual a la del backend (text_utils.corte_label_period),
+// revisada sobre 38 cursos reales de 202620: una categoría o ítem es un corte
+// solo si su nombre es la etiqueta del corte ("Corte 1", "PRIMER CORTE",
+// "CORTE UNO", "Total Corte 1", "Nota Cierre Primer Corte", "DEFINITIVA CORTE 1",
+// "Corte I", "Corte Único", "FIRST TERM"). Las categorías o actividades que solo
+// MENCIONAN el corte ("Trabajos Corte 1", "Taller primer corte", "C1 - Tareas")
+// no lo son. Devuelve el período (1..4) o null.
+const CORTE_ORDINALS = {
+  1: 1, i: 1, uno: 1, primer: 1, primero: 1, primera: 1, "1er": 1, "1ro": 1, unico: 1, first: 1, "1st": 1,
+  2: 2, ii: 2, dos: 2, segundo: 2, segunda: 2, "2do": 2, second: 2, "2nd": 2,
+  3: 3, iii: 3, tres: 3, tercer: 3, tercero: 3, tercera: 3, "3er": 3, "3ro": 3, third: 3, "3rd": 3,
+  4: 4, iv: 4, cuatro: 4, cuarto: 4,
+};
+const CORTE_LABEL_RE = new RegExp(
+  "^(?:nota\\s+|total\\s+|calificacion\\s+|definitiva\\s+)?(?:de\\s+)?(?:cierre\\s+)?(?:del?\\s+)?"
+  + "(?:"
+  + "(?:corte|cohorte)\\s*(?:n\\s*)?([1-4]|iv|i{1,3}|uno|dos|tres|cuatro|unico)"
+  + "|(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|cuarto|1er|1ro|2do|3er|3ro)\\s+(?:corte|cohorte)"
+  + "|c([1-4])"
+  + "|(first|second|third|1st|2nd|3rd)\\s+term"
+  + "|term\\s*([1-3])"
+  + ")"
+  + "(?:\\s+(?:\\d+(?:\\s+\\d+)?|final|total|definitivo|definitiva))*$",
+);
+
+function normCorteLabel(name) {
+  return String(name || "")
+    .replace(/<[^>]+>/g, " ")
+    .normalize("NFKD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 export function detectCortePeriod(name) {
   if (!name) return null;
-  const s = String(name).trim();
-  // Corte 1, CORTE 2, etc. Requires the word "corte" to be present.
-  let m = s.match(/\b(?:CORTE|Corte)\s*([1-4])\b/i);
-  if (m) return parseInt(m[1], 10);
-  // Ordinal: Primer/Segundo/Tercer/Cuarto corte
-  const ordinalMap = { primer: 1, segundo: 2, tercer: 3, tercero: 3, cuarto: 4 };
-  m = s.match(/\b(primer|segundo|tercer|tercero|cuarto)\s*corte\b/i);
-  if (m) return ordinalMap[m[1].toLowerCase()];
-  // Word: Corte uno/dos/tres/cuatro
-  const wordMap = { uno: 1, dos: 2, tres: 3, cuatro: 4 };
-  m = s.match(/\bcorte\s*(uno|dos|tres|cuatro)\b/i);
-  if (m) return wordMap[m[1].toLowerCase()];
-  return null;
+  const m = normCorteLabel(name).match(CORTE_LABEL_RE);
+  if (!m) return null;
+  const word = m[1] || m[2] || m[3] || m[4] || m[5];
+  return CORTE_ORDINALS[word] ?? null;
 }
 
 export function buildCorteGroups(evidences, gradeCategories) {
