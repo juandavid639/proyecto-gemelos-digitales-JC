@@ -1,17 +1,17 @@
-import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMIY1A.js";function r(e){let r=t(e);return r===`alto`?n.critical:r===`medio`?n.watch:r===`bajo`?n.ok:n.pending}var i=/^[=+\-@\t\r]/,a=/^-\d+(?:[.,]\d+)?%?$/;function o(e){return typeof e==`string`&&i.test(e)&&!a.test(e)?`'${e}`:e}function s(e){if(e==null)return``;let t=String(o(e));return/[",\n\r]/.test(t)?`"${t.replace(/"/g,`""`)}"`:t}function c(e,t){let n=URL.createObjectURL(e),r=document.createElement(`a`);r.href=n,r.download=t,document.body.appendChild(r),r.click(),document.body.removeChild(r),setTimeout(()=>URL.revokeObjectURL(n),100)}function l(e,t,n){let r=`﻿`+[(t||[]).map(s).join(`,`),...(n||[]).map(e=>(e||[]).map(s).join(`,`))].join(`\r
-`);c(new Blob([r],{type:`text/csv;charset=utf-8`}),e)}var u=[{key:`userId`,label:`ID`,value:e=>e.userId},{key:`displayName`,label:`Nombre`,value:e=>e.displayName},{key:`email`,label:`Email`,value:e=>e.email||``},{key:`grade10`,label:`Nota final (0-10)`,value:e=>e.finalGradePct==null?``:(e.finalGradePct/10).toFixed(1)},{key:`gradedAvg`,label:`Promedio calificado (0-10)`,value:e=>e.currentPerformancePct==null?``:(e.currentPerformancePct/10).toFixed(1)},{key:`coveragePct`,label:`Cobertura %`,value:e=>e.coveragePct==null?``:e.coveragePct.toFixed(1)},{key:`risk`,label:`Riesgo`,value:e=>e.risk||``},{key:`route`,label:`Ruta`,value:e=>e.route?.title||``},{key:`criticalMacro`,label:`RA crítico`,value:e=>e.mostCriticalMacro?.code||``},{key:`pendingPct`,label:`Pendientes %`,value:e=>e.pendingSubmittedWeightPct==null?``:e.pendingSubmittedWeightPct.toFixed(1)},{key:`overduePct`,label:`Vencidos %`,value:e=>e.notSubmittedWeightPct==null?e.overdueWeightPct==null?``:e.overdueWeightPct.toFixed(1):e.notSubmittedWeightPct.toFixed(1)}];function d(e,t,n={}){let r=Array.isArray(e)?e:[],{columns:i,filterDescription:a}=n||{},o=Array.isArray(i)&&i.length?i.map(e=>u.find(t=>t.key===e)).filter(Boolean):u,l=[o.map(e=>e.label).map(s).join(`,`)];for(let e of r)l.push(o.map(t=>t.value(e)).map(s).join(`,`));let d=`﻿`+l.join(`\r
-`),f=new Blob([d],{type:`text/csv;charset=utf-8`}),p=new Date().toISOString().slice(0,10);c(f,`gemelo_${String(t?.Name||`curso`).replace(/[^\w]+/g,`_`).slice(0,40)}${a?`_${String(a).replace(/[^\w]+/g,`_`).slice(0,30)}`:``}_${p}.csv`)}function f(n,i,a){let o=Array.isArray(n)?n:[],s=new Date().toLocaleString(`es-CO`),c=i?.Name||`Curso`,l=o.length,u=a?.courseGradebook?.avgCurrentPerformancePct,d=a?.courseGradebook?.avgCoveragePct,f={alto:0,medio:0,bajo:0,pending:0};for(let e of o)f[t(e.currentPerformancePct)]++;let p=o.map(e=>{let t=e.currentPerformancePct==null?`—`:(e.currentPerformancePct/10).toFixed(1),n=e.coveragePct==null?`—`:e.coveragePct.toFixed(1)+`%`,i=e.risk||`—`,a=r(e.currentPerformancePct);return`<tr>
+import{r as e}from"./index-CtPVWh-7.js";import{t,v as n,x as r}from"./colors-BZgQ2J7U.js";function i(e){return e===`alto`?t.critical:e===`medio`?t.watch:e===`bajo`?t.ok:t.pending}var a=/^[=+\-@\t\r]/,o=/^-\d+(?:[.,]\d+)?%?$/;function s(e){return typeof e==`string`&&a.test(e)&&!o.test(e)?`'${e}`:e}function c(e){if(e==null)return``;let t=String(s(e));return/[",\n\r]/.test(t)?`"${t.replace(/"/g,`""`)}"`:t}function l(e,t){let n=URL.createObjectURL(e),r=document.createElement(`a`);r.href=n,r.download=t,document.body.appendChild(r),r.click(),document.body.removeChild(r),setTimeout(()=>URL.revokeObjectURL(n),100)}function u(e,t,n){let r=`﻿`+[(t||[]).map(c).join(`,`),...(n||[]).map(e=>(e||[]).map(c).join(`,`))].join(`\r
+`);l(new Blob([r],{type:`text/csv;charset=utf-8`}),e)}var d=[{key:`userId`,label:`ID`,value:e=>e.userId},{key:`displayName`,label:`Nombre`,value:e=>e.displayName},{key:`email`,label:`Email`,value:e=>e.email||``},{key:`grade10`,label:`Nota final (0-10)`,value:e=>e.finalGradePct==null?``:(e.finalGradePct/10).toFixed(1)},{key:`gradedAvg`,label:`Promedio calificado (0-10)`,value:e=>e.currentPerformancePct==null?``:(e.currentPerformancePct/10).toFixed(1)},{key:`coveragePct`,label:`Cobertura %`,value:e=>e.coveragePct==null?``:e.coveragePct.toFixed(1)},{key:`risk`,label:`Riesgo`,value:e=>e.risk||``},{key:`route`,label:`Ruta`,value:e=>e.route?.title||``},{key:`criticalMacro`,label:`RA crítico`,value:e=>e.mostCriticalMacro?.code||``},{key:`pendingPct`,label:`Pendientes %`,value:e=>e.pendingSubmittedWeightPct==null?``:e.pendingSubmittedWeightPct.toFixed(1)},{key:`overduePct`,label:`Vencidos %`,value:e=>e.notSubmittedWeightPct==null?e.overdueWeightPct==null?``:e.overdueWeightPct.toFixed(1):e.notSubmittedWeightPct.toFixed(1)}];function f(e,t,n={}){let r=Array.isArray(e)?e:[],{columns:i,filterDescription:a}=n||{},o=Array.isArray(i)&&i.length?i.map(e=>d.find(t=>t.key===e)).filter(Boolean):d,s=[o.map(e=>e.label).map(c).join(`,`)];for(let e of r)s.push(o.map(t=>t.value(e)).map(c).join(`,`));let u=`﻿`+s.join(`\r
+`),f=new Blob([u],{type:`text/csv;charset=utf-8`}),p=new Date().toISOString().slice(0,10);l(f,`gemelo_${String(t?.Name||`curso`).replace(/[^\w]+/g,`_`).slice(0,40)}${a?`_${String(a).replace(/[^\w]+/g,`_`).slice(0,30)}`:``}_${p}.csv`)}function p(t,a,o,s){let c=Array.isArray(t)?t:[],l=new Date().toLocaleString(`es-CO`),u=a?.Name||`Curso`,d=c.length,f=o?.courseGradebook?.avgCurrentPerformancePct,p=o?.courseGradebook?.avgCoveragePct,m={alto:0,medio:0,bajo:0,pending:0};for(let e of c){let t=r(e,s);t in m&&m[t]++}let h=c.map(e=>{let t=n(e),a=t==null?`—`:(Number(t)/10).toFixed(1),o=e.coveragePct==null?`—`:e.coveragePct.toFixed(1)+`%`,c=r(e,s),l=e.risk||`—`,u=i(c);return`<tr>
       <td style="font-family:monospace;color:#5A6580">${e.userId}</td>
-      <td>${h(e.displayName||``)}</td>
-      <td style="text-align:right;font-weight:900;color:${a}">${t}</td>
-      <td style="text-align:right">${n}</td>
-      <td style="text-align:center;text-transform:uppercase;font-size:10px;font-weight:800">${i}</td>
-      <td style="font-size:11px;color:#5A6580">${h(e.route?.title||``)}</td>
-    </tr>`}).join(``),m=`<!DOCTYPE html>
+      <td>${g(e.displayName||``)}</td>
+      <td style="text-align:right;font-weight:900;color:${u}">${a}</td>
+      <td style="text-align:right">${o}</td>
+      <td style="text-align:center;text-transform:uppercase;font-size:10px;font-weight:800">${l}</td>
+      <td style="font-size:11px;color:#5A6580">${g(e.route?.title||``)}</td>
+    </tr>`}).join(``),_=`<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Reporte ${h(c)}</title>
+<title>Reporte ${g(u)}</title>
 <style>
   * { box-sizing: border-box; }
   body { font-family: -apple-system, Segoe UI, Manrope, sans-serif; padding: 30px 40px; color: #0F1827; max-width: 1100px; margin: 0 auto; }
@@ -41,49 +41,49 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
 </head>
 <body>
   <h1>Visor de desempeño estudiantil · Reporte de Curso</h1>
-  <div class="sub">${h(c)} · Generado ${h(s)}</div>
+  <div class="sub">${g(u)} · Generado ${g(l)}</div>
 
   <div class="stats">
     <div class="stat">
       <div class="stat-label">Estudiantes</div>
-      <div class="stat-value">${l}</div>
+      <div class="stat-value">${d}</div>
     </div>
     <div class="stat">
       <div class="stat-label">Nota promedio</div>
-      <div class="stat-value">${u==null?`—`:(u/10).toFixed(1)}<span style="font-size:14px;color:#5A6580">/10</span></div>
+      <div class="stat-value">${f==null?`—`:(f/10).toFixed(1)}<span style="font-size:14px;color:#5A6580">/10</span></div>
     </div>
     <div class="stat">
       <div class="stat-label">Cobertura</div>
-      <div class="stat-value">${d==null?`—`:d.toFixed(1)+`%`}</div>
+      <div class="stat-value">${p==null?`—`:p.toFixed(1)+`%`}</div>
     </div>
   </div>
 
   <div class="risk-grid">
     <div class="risk-item risk-alto">
       <div style="font-size:10px;font-weight:700;text-transform:uppercase">Alto</div>
-      <div style="font-size:22px;font-weight:900">${f.alto}</div>
+      <div style="font-size:22px;font-weight:900">${m.alto}</div>
     </div>
     <div class="risk-item risk-medio">
       <div style="font-size:10px;font-weight:700;text-transform:uppercase">Medio</div>
-      <div style="font-size:22px;font-weight:900">${f.medio}</div>
+      <div style="font-size:22px;font-weight:900">${m.medio}</div>
     </div>
     <div class="risk-item risk-bajo">
       <div style="font-size:10px;font-weight:700;text-transform:uppercase">Bajo</div>
-      <div style="font-size:22px;font-weight:900">${f.bajo}</div>
+      <div style="font-size:22px;font-weight:900">${m.bajo}</div>
     </div>
     <div class="risk-item risk-pending">
       <div style="font-size:10px;font-weight:700;text-transform:uppercase">Sin datos</div>
-      <div style="font-size:22px;font-weight:900">${f.pending}</div>
+      <div style="font-size:22px;font-weight:900">${m.pending}</div>
     </div>
   </div>
 
   <table>
     <thead>
       <tr>
-        <th>ID</th><th>Nombre</th><th style="text-align:right">Nota</th><th style="text-align:right">Cobertura</th><th style="text-align:center">Riesgo</th><th>Ruta</th>
+        <th>ID</th><th>Nombre</th><th style="text-align:right">Nota final</th><th style="text-align:right">Cobertura</th><th style="text-align:center">Riesgo</th><th>Ruta</th>
       </tr>
     </thead>
-    <tbody>${p}</tbody>
+    <tbody>${h}</tbody>
   </table>
 
   <div class="footer">
@@ -95,11 +95,11 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
     setTimeout(() => { window.print(); }, 400);
   <\/script>
 </body>
-</html>`,g=window.open(``,`_blank`);if(!g){console.warn(`No se pudo abrir la ventana de reporte. Revisa tu bloqueador de pop-ups.`);return}g.document.write(m),g.document.close()}function p(e){if(!e)return`#5A6580`;let t=String(e).toLowerCase().normalize(`NFD`).replace(/[\u0300-\u036f]/g,``);return t.includes(`avanz`)||t.includes(`excelent`)||t.includes(`superior`)||t.includes(`logrado`)?`#16a34a`:t.includes(`interm`)||t.includes(`satisf`)||t.includes(`aceptable`)||t.includes(`proficien`)?`#0B5FFF`:t.includes(`basi`)||t.includes(`elemental`)||t.includes(`suficiente`)||t.includes(`developing`)?`#d97706`:t.includes(`inicial`)||t.includes(`no cumple`)||t.includes(`deficiente`)||t.includes(`insuficiente`)||t.includes(`beginning`)?`#B42318`:`#5A6580`}function m({feedback:e={},evidenceName:t=``,studentName:n=``,studentId:r=``,courseInfo:i=null,downloadUrl:a=``}){let o=new Date().toLocaleDateString(`es-CO`,{year:`numeric`,month:`long`,day:`numeric`}),s=e.submittedAt?new Date(e.submittedAt).toLocaleDateString(`es-CO`,{year:`numeric`,month:`long`,day:`numeric`}):null,c=i?.Name||`Curso`,l=i?.Code||``,u=Array.isArray(e.rubrics)?e.rubrics:[],d=e.score,f=e.outOf;if((d==null||f==null||!(f>0))&&u.length)for(let e of u){let t=e?.score,n=e?.outOf;if(t!=null&&n!=null&&n>0){d=t,f=n;break}}let m=d!=null&&f!=null&&f>0?(d/f*10).toFixed(1):null,g=d!=null&&f!=null&&f>0?Math.min(100,d/f*100):null,_=`#5A6580`;g!=null&&(_=g>=80?`#16a34a`:g>=60?`#0B5FFF`:g>=40?`#d97706`:`#B42318`);let v=e.feedbackText||``,y=e.assignmentInstructions||``,b=e.submissionComment||``,x=Array.isArray(e.files)?e.files:[],S=u,C=`${window.location.origin}/cesa-logo-white.png`,w=S.map(e=>{let t=e.score!=null&&e.outOf!=null&&e.outOf>0?Math.min(100,e.score/e.outOf*100):null,n=(Array.isArray(e.criteria)?e.criteria:[]).map(e=>{let t=p(e.level);return`
+</html>`,v=window.open(``,`_blank`);if(!v){console.warn(`No se pudo abrir la ventana de reporte. Revisa tu bloqueador de pop-ups.`);return}v.document.write(_),v.document.close()}function m(e){if(!e)return`#5A6580`;let t=String(e).toLowerCase().normalize(`NFD`).replace(/[\u0300-\u036f]/g,``);return t.includes(`avanz`)||t.includes(`excelent`)||t.includes(`superior`)||t.includes(`logrado`)?`#16a34a`:t.includes(`interm`)||t.includes(`satisf`)||t.includes(`aceptable`)||t.includes(`proficien`)?`#0B5FFF`:t.includes(`basi`)||t.includes(`elemental`)||t.includes(`suficiente`)||t.includes(`developing`)?`#d97706`:t.includes(`inicial`)||t.includes(`no cumple`)||t.includes(`deficiente`)||t.includes(`insuficiente`)||t.includes(`beginning`)?`#B42318`:`#5A6580`}function h({feedback:e={},evidenceName:t=``,studentName:n=``,studentId:r=``,courseInfo:i=null,downloadUrl:a=``}){let o=new Date().toLocaleDateString(`es-CO`,{year:`numeric`,month:`long`,day:`numeric`}),s=e.submittedAt?new Date(e.submittedAt).toLocaleDateString(`es-CO`,{year:`numeric`,month:`long`,day:`numeric`}):null,c=i?.Name||`Curso`,l=i?.Code||``,u=Array.isArray(e.rubrics)?e.rubrics:[],d=e.score,f=e.outOf;if((d==null||f==null||!(f>0))&&u.length)for(let e of u){let t=e?.score,n=e?.outOf;if(t!=null&&n!=null&&n>0){d=t,f=n;break}}let p=d!=null&&f!=null&&f>0?(d/f*10).toFixed(1):null,h=d!=null&&f!=null&&f>0?Math.min(100,d/f*100):null,_=`#5A6580`;h!=null&&(_=h>=80?`#16a34a`:h>=60?`#0B5FFF`:h>=40?`#d97706`:`#B42318`);let v=e.feedbackText||``,y=e.assignmentInstructions||``,b=e.submissionComment||``,x=Array.isArray(e.files)?e.files:[],S=u,C=`${window.location.origin}/cesa-logo-white.png`,w=S.map(e=>{let t=e.score!=null&&e.outOf!=null&&e.outOf>0?Math.min(100,e.score/e.outOf*100):null,n=(Array.isArray(e.criteria)?e.criteria:[]).map(e=>{let t=m(e.level);return`
         <tr>
-          <td style="padding:8px 10px;border-bottom:1px solid #E4E8EF;font-size:11px;font-weight:700;color:#0F1827;width:35%;border-left:3px solid ${t}">${h(e.name||``)}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #E4E8EF;font-size:11px;font-weight:700;color:#0F1827;width:35%;border-left:3px solid ${t}">${g(e.name||``)}</td>
           <td style="padding:8px 10px;border-bottom:1px solid #E4E8EF;text-align:center;width:18%">
-            ${e.level?`<span style="font-size:9px;font-weight:800;padding:2px 8px;border-radius:99px;background:${t}22;color:${t};border:1px solid ${t}55;text-transform:uppercase">${h(e.level)}</span>`:`—`}
+            ${e.level?`<span style="font-size:9px;font-weight:800;padding:2px 8px;border-radius:99px;background:${t}22;color:${t};border:1px solid ${t}55;text-transform:uppercase">${g(e.level)}</span>`:`—`}
           </td>
           <td style="padding:8px 10px;border-bottom:1px solid #E4E8EF;text-align:right;font-family:ui-monospace,monospace;font-size:13px;font-weight:900;color:${t};width:8%">${e.points==null?`—`:e.points}</td>
           <td style="padding:8px 10px;border-bottom:1px solid #E4E8EF;font-size:10px;color:#5A6580;line-height:1.4">${e.levelDescription||e.comment?`${e.levelDescription?`<div style="color:#0F1827">${e.levelDescription}</div>`:``}${e.comment?`<div style="margin-top:${e.levelDescription?`4px`:`0`};color:#5A6580">${e.comment}</div>`:``}`:`<span style="color:#B0B7C3;font-style:italic">Sin comentario</span>`}</td>
@@ -109,12 +109,12 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
         <div style="padding:10px 14px;background:linear-gradient(135deg, #0B2D5C 0%, #0B5FFF 100%);color:#fff;display:flex;align-items:center;gap:12px">
           <div style="flex:1">
             <div style="font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85">📋 Rúbrica utilizada</div>
-            <div style="font-size:14px;font-weight:800;margin-top:2px">${h(e.name||`Sin nombre`)}</div>
+            <div style="font-size:14px;font-weight:800;margin-top:2px">${g(e.name||`Sin nombre`)}</div>
           </div>
           ${e.score==null?``:`
             <div style="text-align:right">
               <div style="font-family:ui-monospace,monospace;font-size:18px;font-weight:900">${e.score}${e.outOf==null?``:`<span style="font-size:11px;opacity:0.75;font-weight:600"> / ${e.outOf}</span>`}</div>
-              ${e.level?`<div style="font-size:9px;font-weight:800;margin-top:3px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,0.18);display:inline-block;text-transform:uppercase">${h(e.level)}</div>`:``}
+              ${e.level?`<div style="font-size:9px;font-weight:800;margin-top:3px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,0.18);display:inline-block;text-transform:uppercase">${g(e.level)}</div>`:``}
               ${t==null?``:`<div style="height:3px;background:rgba(255,255,255,0.25);border-radius:99px;overflow:hidden;margin-top:5px;width:80px;margin-left:auto"><div style="height:100%;width:${t}%;background:#fff;border-radius:99px"></div></div>`}
             </div>`}
         </div>
@@ -135,14 +135,14 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
     <div class="section" style="margin-top:18px">
       <div class="section-title">📎 Archivos adjuntos del docente (${x.length})</div>
       <ul style="margin:6px 0 0;padding-left:18px;font-size:11px;color:#0F1827;line-height:1.6">
-        ${x.map(e=>`<li>${h(e.FileName||e.Name||`Archivo`)}</li>`).join(``)}
+        ${x.map(e=>`<li>${g(e.FileName||e.Name||`Archivo`)}</li>`).join(``)}
       </ul>
     </div>
   `:``,E=`<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Retroalimentación · ${h(n)} · ${h(t)}</title>
+<title>Retroalimentación · ${g(n)} · ${g(t)}</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -263,7 +263,7 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
     <div class="h-text">
       <div class="h-title">Colegio de Estudios Superiores de Administración</div>
       <div class="h-sub">Visor de desempeño estudiantil · Reporte de Retroalimentación</div>
-      <div class="h-meta">Generado el ${h(o)}</div>
+      <div class="h-meta">Generado el ${g(o)}</div>
     </div>
   </div>
 
@@ -272,24 +272,24 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
     <div class="info-grid">
       <div class="info-card">
         <div class="info-label">Estudiante</div>
-        <div class="info-value">${h(n||`—`)}</div>
-        ${r?`<div style="font-size:10px;color:#5A6580;margin-top:2px;font-family:ui-monospace,monospace">ID ${h(String(r))}</div>`:``}
+        <div class="info-value">${g(n||`—`)}</div>
+        ${r?`<div style="font-size:10px;color:#5A6580;margin-top:2px;font-family:ui-monospace,monospace">ID ${g(String(r))}</div>`:``}
       </div>
       <div class="info-card">
         <div class="info-label">Curso</div>
-        <div class="info-value">${h(c)}</div>
-        ${l?`<div style="font-size:10px;color:#5A6580;margin-top:2px">${h(l)}</div>`:``}
+        <div class="info-value">${g(c)}</div>
+        ${l?`<div style="font-size:10px;color:#5A6580;margin-top:2px">${g(l)}</div>`:``}
       </div>
       <div class="info-card" style="grid-column:1/-1;display:flex;align-items:center;gap:12px">
         <div style="flex:1;min-width:0">
           <div class="info-label">Entrega</div>
-          <div class="info-value">${h(t||`—`)}</div>
-          ${s?`<div style="font-size:10px;color:#5A6580;margin-top:2px">Fecha de entrega: ${h(s)}</div>`:``}
+          <div class="info-value">${g(t||`—`)}</div>
+          ${s?`<div style="font-size:10px;color:#5A6580;margin-top:2px">Fecha de entrega: ${g(s)}</div>`:``}
         </div>
-        ${m==null?``:`
+        ${p==null?``:`
           <div style="flex-shrink:0;text-align:center;padding:8px 14px;border-radius:12px;background:${_};color:#fff;min-width:74px;-webkit-print-color-adjust:exact;print-color-adjust:exact">
             <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;opacity:0.9">Nota</div>
-            <div style="font-size:22px;font-weight:900;line-height:1.1">${m}</div>
+            <div style="font-size:22px;font-weight:900;line-height:1.1">${p}</div>
             <div style="font-size:9px;font-weight:700;opacity:0.9">/ 10</div>
           </div>
         `}
@@ -307,7 +307,7 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
       <div class="section">
         <div class="section-title">📄 Documento entregado por el estudiante</div>
         <div style="padding:10px 14px;background:#FAFBFD;border:1px solid #E4E8EF;border-radius:8px">
-          <a href="${h(a)}" class="download-link" target="_blank" rel="noopener">⬇ Descargar entrega</a>
+          <a href="${g(a)}" class="download-link" target="_blank" rel="noopener">⬇ Descargar entrega</a>
           <div class="download-note">El documento se abrirá/descargará desde el sistema. Conserve este enlace para acceder al archivo original del estudiante.</div>
         </div>
       </div>
@@ -354,4 +354,4 @@ import{r as e}from"./index-DhL81zx5.js";import{c as t,t as n}from"./colors-Q9fMI
     else { window.addEventListener("load", startPrint); }
   <\/script>
 </body>
-</html>`,D=window.open(``,`_blank`);if(!D){alert(`No se pudo abrir la ventana del reporte. Revisa tu bloqueador de pop-ups.`);return}D.document.write(E),D.document.close()}function h(e){return String(e||``).replace(/&/g,`&amp;`).replace(/</g,`&lt;`).replace(/>/g,`&gt;`).replace(/"/g,`&quot;`).replace(/'/g,`&#39;`)}export{d as a,m as i,l as n,f as r,u as t};
+</html>`,D=window.open(``,`_blank`);if(!D){alert(`No se pudo abrir la ventana del reporte. Revisa tu bloqueador de pop-ups.`);return}D.document.write(E),D.document.close()}function g(e){return String(e||``).replace(/&/g,`&amp;`).replace(/</g,`&lt;`).replace(/>/g,`&gt;`).replace(/"/g,`&quot;`).replace(/'/g,`&#39;`)}export{f as a,h as i,u as n,p as r,d as t};
