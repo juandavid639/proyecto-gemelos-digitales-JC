@@ -1040,6 +1040,11 @@ class StudentTwinMixin:
         if not is_teacher and not final_grade.get("released"):
             final_grade = {}
         final_pct = final_grade.get("pct")
+        # Con todo calificado, la nota final ES la de Brightspace (antes se
+        # mostraba el promedio propio como "desempeño final").
+        if projection_block.get("isFinal") and final_pct is not None:
+            projection_block["finalPct"] = round(float(final_pct), 1)
+            projection_block["note"] = "Cobertura 100%: la nota final es la calificación final calculada de Brightspace."
 
         return {
             "orgUnitId": orgUnitId,

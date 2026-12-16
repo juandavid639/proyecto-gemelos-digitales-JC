@@ -298,8 +298,10 @@ class TestBuildSummary:
         assert out["gradingBacklog"]["pending"] == 1
         assert out["gradingBacklog"]["oldestPendingDays"] == 8
         assert out["risk"]["studentsCount"] == 2
+        # Con calificación final, el riesgo sale de ella (40 %), no del promedio (30 %).
+        assert out["risk"]["basis"] == "notaFinal"
         assert out["risk"]["studentsAtRisk"] == [
-            {"userId": 2, "displayName": "Beto", "risk": "alto", "currentPerformancePct": 30.0}
+            {"userId": 2, "displayName": "Beto", "risk": "alto", "currentPerformancePct": 40.0}
         ]
         # Lecturas compartidas: una sola vez por resumen
         assert src.calls["classlist"] == 1

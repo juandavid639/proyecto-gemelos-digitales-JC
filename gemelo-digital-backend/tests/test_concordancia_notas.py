@@ -44,3 +44,38 @@ async def test_asistente_sin_nota_final_disponible(monkeypatch):
     monkeypatch.setattr(scale_utils, "course_thresholds", lambda ou: {"critical": 50.0, "watch": 70.0})
     out = await ca._with_final_grades(_Svc(None), 1, [{"nombre": "A", "userId": 1, "desempenoPct": 75.0}])
     assert out[0]["notaFinalPct"] is None and out[0]["riesgo"] == "bajo"
+
+
+# ── Fase 6: riesgo de coordinación por nota final ───────────────────────────
+from app.services import coordinator_summary as cs  # noqa: E402
+
+
+def _fila_final(uid, pct):
+    return {"User": {"Identifier": str(uid)}, "GradeValue": {"PointsNumerator": pct, "PointsDenominator": 100}}
+
+
+def test_coordinacion_usa_la_nota_final_para_el_riesgo():
+    final = cs.summarize_final_grades(
+        [_fila_final(1, 38.1), _fila_final(2, 66.0), _fila_final(3, 80.0)], {1, 2, 3, 4},
+        names={1: "PARDO.BLANCO, JUAN", 2: "B"},
+    )
+    summary = {
+        "finalGrade": final,
+        "risk": {"studentsCount": 4, "avgCurrentPerformancePct": 62.0, "riskDistribution": {"alto": 0, "medio": 1, "bajo": 3},
+                 "studentsAtRisk": [{"userId": 2, "displayName": "B", "risk": "medio", "currentPerformancePct": 61}]},
+    }
+    cs.apply_final_grade_risk(summary)
+    risk = summary["risk"]
+    assert risk["basis"] == "notaFinal"
+    assert risk["riskDistribution"] == {"alto": 1, "medio": 1, "bajo": 1, "pending": 1}
+    assert [(s["userId"], s["risk"], s["displayName"]) for s in risk["studentsAtRisk"]] == [
+        (1, "alto", "PARDO.BLANCO, JUAN"), (2, "medio", "B")]
+    assert "atRisk" not in summary["finalGrade"]  # no se guarda duplicado
+    assert risk["avgCurrentPerformancePct"] == 62.0  # el promedio se conserva como dato aparte
+
+
+def test_sin_nota_final_queda_el_riesgo_por_promedio():
+    risk = {"riskDistribution": {"alto": 2}, "studentsAtRisk": [{"userId": 9}]}
+    summary = {"finalGrade": {"available": False}, "risk": dict(risk)}
+    cs.apply_final_grade_risk(summary)
+    assert summary["risk"] == risk

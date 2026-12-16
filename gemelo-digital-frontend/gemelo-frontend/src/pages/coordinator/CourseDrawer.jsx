@@ -228,11 +228,16 @@ export default function CourseDrawer({ course, summary, onClose, onOpenTeacherVi
                 <>
                   <div style={statRow}>
                     <Stat label="Estudiantes" value={risk.studentsCount} />
-                    <Stat label="Nota prom." value={risk.avgCurrentPerformancePct != null ? (risk.avgCurrentPerformancePct / 10).toFixed(1) : null} />
+                    <Stat label="Prom. calificado" value={risk.avgCurrentPerformancePct != null ? (risk.avgCurrentPerformancePct / 10).toFixed(1) : null} />
                     <Stat label="Cobertura" value={risk.avgCoveragePct != null ? `${Math.round(risk.avgCoveragePct)}%` : null} />
                     <Stat label="En riesgo" value={(risk.studentsAtRisk || []).length} />
                   </div>
                   <div style={{ maxWidth: 240 }}><RiskDistributionBar distribution={risk.riskDistribution} width="100%" /></div>
+                  <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
+                    {risk.basis === "notaFinal"
+                      ? "Riesgo según la calificación final calculada de Brightspace (igual que en el listado del profesor)."
+                      : "Riesgo según el promedio de lo calificado (el curso no tiene calificación final calculada)."}
+                  </div>
                   {(risk.studentsAtRisk || []).length > 0 && (
                     <ul style={{ margin: "10px 0 0", paddingLeft: 18, fontSize: 12, color: "var(--muted-strong)" }}>
                       {risk.studentsAtRisk.slice(0, 15).map((st) => (

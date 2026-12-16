@@ -24,6 +24,23 @@ export function predictFinalGrade(student) {
     return null;
   }
 
+  // Curso cerrado (todo calificado) con nota final de Brightspace: no hay
+  // nada que proyectar, la predicción es esa nota.
+  const finalPct = student.finalGradePct == null ? null : Number(student.finalGradePct);
+  if (coveragePct >= 99 && finalPct != null && !Number.isNaN(finalPct)) {
+    return {
+      expectedPct: Math.round(finalPct * 10) / 10,
+      expectedGrade10: Math.round(finalPct) / 10,
+      improvePct: Math.round(finalPct * 10) / 10,
+      dropsPct: Math.round(finalPct * 10) / 10,
+      confidence: 100,
+      willPass: finalPct >= PASS_PCT,
+      willFail: finalPct < 50,
+      borderline: finalPct >= 50 && finalPct < PASS_PCT,
+      basis: "notaFinal",
+    };
+  }
+
   const remainingWeight = Math.max(0, 100 - coveragePct);
   const done = currentPct * (coveragePct / 100);
 
@@ -54,6 +71,7 @@ export function predictFinalGrade(student) {
     willPass,
     willFail,
     borderline,
+    basis: "proyeccion",
   };
 }
 

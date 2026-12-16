@@ -31,6 +31,7 @@ describe("predictFinalGrade", () => {
       willPass: true,
       willFail: false,
       borderline: false,
+      basis: "proyeccion",
     });
   });
 
@@ -121,5 +122,23 @@ describe("predictClassFailures", () => {
     // Conserva la referencia al estudiante y la predicción completa.
     expect(out.willFail[0].student).toBe(rows[2]);
     expect(out.willFail[0].pred.expectedPct).toBe(30);
+  });
+});
+
+describe("predictFinalGrade · nota final de Brightspace", () => {
+  it("curso cerrado con nota final: la predicción es esa nota", () => {
+    const p = predictFinalGrade({ currentPerformancePct: 56.6, coveragePct: 100, finalGradePct: 38.1 });
+    expect(p.expectedPct).toBe(38.1);
+    expect(p.expectedGrade10).toBe(3.8);
+    expect(p.confidence).toBe(100);
+    expect(p.willFail).toBe(true);
+    expect(p.basis).toBe("notaFinal");
+  });
+
+  it("curso en curso: proyecta sobre lo calificado aunque haya nota final parcial", () => {
+    const p = predictFinalGrade({ currentPerformancePct: 62, coveragePct: 50, finalGradePct: 31 });
+    expect(p.basis).toBe("proyeccion");
+    expect(p.expectedPct).toBe(62);
+    expect(p.willPass).toBe(true);
   });
 });

@@ -149,14 +149,18 @@ def summarize_final_grades(
     *,
     critical: float = 50.0,
     watch: float = 70.0,
+    names: Optional[Dict[int, str]] = None,
 ) -> Dict[str, Any]:
     """Calificación final calculada del curso (solo estudiantes): cobertura,
-    promedio, extremos, distribución por umbrales y cuántas están publicadas."""
+    promedio, extremos, distribución por umbrales y cuántas están publicadas.
+    `atRisk`: estudiantes por debajo de `watch` según esa nota (la misma regla
+    que usa el profesor en su listado)."""
     rows = [r for r in rows if isinstance(r, dict)]
     if student_ids:
         rows = [r for r in rows if _row_user_id(r) in student_ids]
     total = len(student_ids) if student_ids else len(rows)
     pcts, released, name = [], 0, None
+    at_risk: List[Dict[str, Any]] = []
     for r in rows:
         gv = r.get("GradeValue") if isinstance(r.get("GradeValue"), dict) else None
         if gv and not name:
@@ -166,6 +170,15 @@ def summarize_final_grades(
         p = grade_pct(r)
         if p is not None:
             pcts.append(p)
+            if p < watch:
+                uid = _row_user_id(r)
+                at_risk.append({
+                    "userId": uid,
+                    "displayName": (names or {}).get(uid) or str(uid),
+                    "risk": "alto" if p < critical else "medio",
+                    "currentPerformancePct": round(p, 1),
+                })
+    at_risk.sort(key=lambda s: s["currentPerformancePct"])
     n = len(pcts)
     return {
         "available": True,
@@ -182,7 +195,38 @@ def summarize_final_grades(
             "solido": sum(1 for p in pcts if p >= watch),
         },
         "released": released,
+        "atRisk": at_risk,
     }
+
+
+def apply_final_grade_risk(summary: Dict[str, Any]) -> None:
+    """Si el curso tiene calificación final, el riesgo del resumen sale de
+    ella (como en el listado del profesor) y no del promedio de lo calificado:
+    antes coordinación y profesor contaban distinto a los mismos estudiantes.
+    Sin nota final queda el riesgo por promedio."""
+    final = summary.get("finalGrade")
+    risk = summary.get("risk")
+    if not isinstance(final, dict) or "error" in final:
+        return
+    at_risk = final.pop("atRisk", None)
+    if not final.get("available") or not final.get("studentsWithGrade"):
+        return
+    if not isinstance(risk, dict) or "error" in risk:
+        return
+    dist = final.get("distribution") or {}
+    # Si el classlist no trajo el nombre, se usa el que ya tenía el resumen de riesgo.
+    prev = {s.get("userId"): s.get("displayName") for s in (risk.get("studentsAtRisk") or []) if isinstance(s, dict)}
+    for s in at_risk or []:
+        if s.get("displayName") == str(s.get("userId")) and prev.get(s.get("userId")):
+            s["displayName"] = prev[s["userId"]]
+    risk["studentsAtRisk"] = at_risk or []
+    risk["riskDistribution"] = {
+        "alto": int(dist.get("critico") or 0),
+        "medio": int(dist.get("observacion") or 0),
+        "bajo": int(dist.get("solido") or 0),
+        "pending": max(0, int(final.get("studentsTotal") or 0) - int(final.get("studentsWithGrade") or 0)),
+    }
+    risk["basis"] = "notaFinal"
 
 
 def _row_user_id(row: Dict[str, Any]) -> Optional[int]:
@@ -714,16 +758,25 @@ async def _sec_final_grade(src, ou: int, shared: _Shared, now: datetime):
             return {"available": False}
         raise
     try:
-        student_ids = student_ids_from_classlist(_rows(await classlist_t))
+        classlist = _rows(await classlist_t)
+        student_ids = student_ids_from_classlist(classlist)
     except Exception:
-        student_ids = set()
+        classlist, student_ids = [], set()
+    names = {}
+    for c in classlist:
+        if isinstance(c, dict):
+            uid = _extract_user_id(c)
+            if uid is not None:
+                names[uid] = c.get("DisplayName") or " ".join(
+                    x for x in (c.get("FirstName"), c.get("LastName")) if x
+                ) or str(uid)
     if student_ids and not any(grade_pct(r) is not None for r in rows):
         # La lista puede venir vacía cuando el curso publica la final ajustada
         # (o no la publica): se pide la CALCULADA de cada estudiante.
         rows = await _final_calculated_per_student(src, ou, student_ids)
     from app.services.scale_utils import course_thresholds
     thr = course_thresholds(ou)
-    return summarize_final_grades(rows, student_ids, critical=thr["critical"], watch=thr["watch"])
+    return summarize_final_grades(rows, student_ids, critical=thr["critical"], watch=thr["watch"], names=names)
 
 
 async def _final_calculated_per_student(src, ou: int, student_ids: set) -> List[Dict[str, Any]]:
@@ -778,6 +831,7 @@ async def build_course_summary(
     summary: Dict[str, Any] = {"orgUnitId": ou}
     for (name, _fn), res in zip(SECTIONS, results):
         summary[name] = res
+    apply_final_grade_risk(summary)
     summary["generatedAt"] = _iso(_utcnow())
     return summary
 

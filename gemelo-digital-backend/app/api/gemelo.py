@@ -775,9 +775,17 @@ async def gemelo_grade_items(
         finally:
             db.close()
 
+    # Estudiante: siempre en vivo con SU token. La copia guardada se sincronizó
+    # con el token de un profesor e incluye actividades OCULTAS en Brightspace
+    # (nombres y fechas que el estudiante no debe ver); en vivo, Brightspace
+    # aplica sus permisos.
+    is_student = not access.get("isInstructor") and access.get("role") == "student"
+
     try:
         # SQLAlchemy síncrono → en un hilo para no bloquear el event loop.
-        db_grade_items, db_dropbox_folders = await asyncio.to_thread(_load_cached_items)
+        db_grade_items, db_dropbox_folders = (
+            ([], []) if is_student else await asyncio.to_thread(_load_cached_items)
+        )
 
         if db_grade_items or db_dropbox_folders:
             items = _build_items_from_db(db_grade_items, db_dropbox_folders)
@@ -933,7 +941,10 @@ async def gemelo_grade_items(
             except Exception as e:
                 logger.warning("grade-items bg sync failed for %s: %s", orgUnitId, e)
 
-        background_tasks.add_task(_bg_sync)
+        # Con el token de un estudiante la sync guardaría (y borraría) según lo
+        # que él ve: los ítems ocultos desaparecerían también para el profesor.
+        if not is_student:
+            background_tasks.add_task(_bg_sync)
 
         return {
             "orgUnitId": orgUnitId,
