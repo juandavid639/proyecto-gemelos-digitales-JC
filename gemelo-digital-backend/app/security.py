@@ -4,7 +4,7 @@
 import logging
 import secrets as _secrets
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from app.config import settings
 
@@ -40,7 +40,11 @@ DEBUG_ENDPOINTS_ENABLED = (
 )
 
 
-def require_debug_enabled():
-    """Dependency FastAPI: oculta los endpoints /debug salvo que se habiliten por env."""
+def require_debug_enabled(request: Request):
+    """Dependency FastAPI: oculta los endpoints /debug salvo que se habiliten
+    por env, y aun habilitados solo los usa un superadmin (algunos leen datos
+    de estudiantes directamente de Postgres)."""
     if not DEBUG_ENDPOINTS_ENABLED:
         raise HTTPException(status_code=404, detail="Not Found")
+    from app.api.gemelo_admin import _require_super_admin
+    _require_super_admin(request)

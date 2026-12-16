@@ -33,7 +33,7 @@
           },
           {
             "name": "BRIGHTSPACE_CLIENT_SECRET",
-            "value": "<ROTADO - ver Secrets Manager gemelo/brightspace-client-secret>"
+            "value": "<DESDE_SECRETS_MANAGER>"
           },
           {
             "name": "FRONTEND_BASE_URL",

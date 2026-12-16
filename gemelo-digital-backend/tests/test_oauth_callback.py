@@ -72,12 +72,13 @@ def entorno(monkeypatch):
     return tc, bs, sesiones, registrados
 
 
-def _callback(tc, next_url="", ou="", nonce="nonce-1", con_cookie=True):
+def _callback(tc, next_url="", ou="", nonce="nonce-1", con_cookie=True, dest=None):
     state = ar._make_oauth_state(nonce, next_url, ou)
     if con_cookie:
         tc.cookies.set(ar.OAUTH_NONCE_COOKIE, nonce)
     q = urllib.parse.urlencode({"code": "codigo-1", "state": state})
-    return tc.get(f"/auth/brightspace/callback?{q}", follow_redirects=False)
+    headers = {"Sec-Fetch-Dest": dest} if dest else {}
+    return tc.get(f"/auth/brightspace/callback?{q}", follow_redirects=False, headers=headers)
 
 
 def _hash(location):
@@ -126,13 +127,23 @@ def test_callback_feliz_crea_sesion_con_rol_y_redirige(entorno):
     assert nonce and "Max-Age=0" in nonce[0] and "Path=/auth/brightspace" in nonce[0]
 
 
-def test_callback_sin_cookie_nonce_acepta_state_firmado(entorno):
+def test_callback_sin_cookie_nonce_acepta_state_firmado_en_iframe(entorno):
     # Dentro del iframe LTI la cookie de terceros puede no llegar.
     tc, _, sesiones, _ = entorno
-    r = _callback(tc, ou="888", con_cookie=False)
+    r = _callback(tc, ou="888", con_cookie=False, dest="iframe")
     assert r.status_code == 302
     sid, ou, _ = _hash(r.headers["location"])
     assert ou == "888" and sid in sesiones
+
+
+@pytest.mark.parametrize("dest", [None, "document"])
+def test_callback_sin_cookie_nonce_fuera_del_iframe_se_rechaza(entorno, dest):
+    # Login CSRF: un atacante manda a la víctima a SU callback (sin la cookie
+    # del navegador de la víctima) para dejarla con la sesión del atacante.
+    tc, _, sesiones, _ = entorno
+    r = _callback(tc, con_cookie=False, dest=dest)
+    assert r.status_code == 400
+    assert sesiones == {}
 
 
 def test_sin_next_redirige_a_la_raiz_del_front(entorno):
@@ -174,11 +185,10 @@ def test_next_con_backslash_no_escapa_del_origen_sin_frontend_base(entorno, monk
     [
         # RoleId 105 → Super Administrator (fast-path)
         ({"enroll": (200, {"RoleId": 105})}, "Super Administrator"),
-        # RoleId propio del tenant → se resuelve por nombre
-        ({"enroll": (200, {"RoleId": 900}), "role900": (200, {"DisplayName": "Super Admin CESA"})},
-         "Super Administrator"),
-        ({"enroll": (200, {"RoleId": 901}), "role901": (200, {"DisplayName": "Administrator - Sede"})},
-         "Administrator"),
+        # RoleId que no está en ADMIN_ROLE_IDS → sin rol de sistema aunque el
+        # nombre diga "Admin" (antes "Course Administrator" se volvía superadmin)
+        ({"enroll": (200, {"RoleId": 900}), "role900": (200, {"DisplayName": "Super Admin CESA"})}, None),
+        ({"enroll": (200, {"RoleId": 901}), "role901": (200, {"DisplayName": "Course Administrator"})}, None),
         # Estudiante: sin rol de sistema
         ({"enroll": (200, {"RoleId": 110}), "role110": (200, {"DisplayName": "Student"})}, None),
         # Matrícula raíz falla → fallback a /users/{uid}
@@ -231,7 +241,7 @@ def test_token_exchange_fallido_no_crea_sesion(entorno):
     bs.rutas[("POST", "/core/connect/token")] = (400, {"error": "invalid_grant"})
     r = _callback(tc)
     assert r.status_code == 400
-    assert r.json()["error"] == "Token exchange falló"
+    assert "invalid_grant" not in r.text  # no se expone el error de Brightspace
     assert sesiones == {}
 
 

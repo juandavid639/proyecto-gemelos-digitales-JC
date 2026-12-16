@@ -32,7 +32,7 @@ from app.api.lti_keys import get_jwks
 from app.api import lti
 from app.api import admin as admin_api
 from app.security import SESSION_SECRET, require_debug_enabled
-from app.rate_limit import limiter
+from app.rate_limit import limiter, session_key
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -112,15 +112,15 @@ app.include_router(admin_api.router)
 # ──────────────────────────────────────────────────────────────────────────────
 # CORS
 # ──────────────────────────────────────────────────────────────────────────────
-ALLOWED_ORIGIN_REGEX = (
-    r"^https:\/\/(.*\.)?cesa\.edu\.co$"
-    r"|^http:\/\/localhost(:\d+)?$"
-    r"|^http:\/\/127\.0\.0\.1(:\d+)?$"
-)
+from app.web_security import CsrfOriginMiddleware, allowed_origins
+
+# Orígenes EXACTOS (antes: cualquier *.cesa.edu.co y cualquier localhost con
+# credenciales). Ver app/web_security.py.
+ALLOWED_ORIGINS = allowed_origins(settings.frontend_base_url, settings.tool_base_url, settings.cors_extra_origins)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     # Solo lo que la API realmente usa (GET/POST/PUT + preflight); antes era "*".
     allow_methods=["GET", "POST", "PUT", "OPTIONS"],
@@ -148,9 +148,15 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             pass
         # Evita filtrar URLs con ?sid= (descargas/avatares) vía header Referer
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
 app.add_middleware(SecurityHeadersMiddleware)
+
+
+app.add_middleware(CsrfOriginMiddleware, allowed=ALLOWED_ORIGINS)
 
 # Request-id (último add = middleware más externo): cabecera X-Request-ID en
 # cada respuesta y prefijo [rid=...] en los logs de la app.
@@ -357,6 +363,7 @@ ELEVENLABS_MODEL    = settings.elevenlabs_model
 
 @app.post("/speech/tts")
 @limiter.limit("30/minute")
+@limiter.limit("400/day", key_func=session_key)
 async def speech_tts(request: Request):
     """
     Convierte texto a audio usando ElevenLabs TTS.
@@ -376,7 +383,9 @@ async def speech_tts(request: Request):
         return JSONResponse(status_code=400, content={"error": "Body inválido"})
 
     text     = (body.get("text") or "").strip()
-    voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
+    # La voz es siempre la configurada: un voice_id del cliente iba directo a
+    # la ruta de la URL de ElevenLabs con la key del servidor.
+    voice_id = ELEVENLABS_VOICE_ID
 
     if not text:
         return JSONResponse(status_code=400, content={"error": "Falta el texto"})
@@ -422,6 +431,7 @@ async def speech_tts(request: Request):
 
 @app.post("/speech/stt")
 @limiter.limit("30/minute")
+@limiter.limit("300/day", key_func=session_key)
 async def speech_stt(request: Request):
     """
     Convierte audio a texto usando ElevenLabs STT.
@@ -434,16 +444,26 @@ async def speech_stt(request: Request):
     if not ELEVENLABS_API_KEY:
         return JSONResponse(status_code=503, content={"error": "ElevenLabs no configurado"})
 
-    from fastapi import UploadFile, Form
+    # Tope de tamaño antes de leer el audio a memoria.
+    STT_MAX_BYTES = 5 * 1024 * 1024
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > STT_MAX_BYTES:
+        return JSONResponse(status_code=413, content={"error": "El audio es demasiado grande (máx. 5 MB)"})
     try:
         form   = await request.form()
         audio  = form.get("audio")
         if audio is None:
             return JSONResponse(status_code=400, content={"error": "Falta el campo audio"})
-        audio_bytes = await audio.read()
+        audio_bytes = await audio.read(STT_MAX_BYTES + 1)
+        if len(audio_bytes) > STT_MAX_BYTES:
+            return JSONResponse(status_code=413, content={"error": "El audio es demasiado grande (máx. 5 MB)"})
         filename    = getattr(audio, "filename", "audio.webm") or "audio.webm"
     except Exception as e:
-        return JSONResponse(status_code=400, content={"error": f"Error leyendo audio: {e}"})
+        logger.warning("speech/stt: no se pudo leer el audio: %s", e)
+        return JSONResponse(status_code=400, content={"error": "No se pudo leer el audio"})
 
     async with httpx.AsyncClient(timeout=60) as client:
         r = await client.post(

@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from app.config import settings
 from app.security import SESSION_SECRET
 from app.services.brightspace_client import get_http_client
 from app.state import TOKENS, save_session, get_session, delete_session, get_access_token
@@ -39,6 +40,19 @@ router = APIRouter()
 # caso la cookie no llega y se acepta el state firmado y vigente.
 OAUTH_STATE_TTL_SECONDS = 600
 OAUTH_NONCE_COOKIE = "gemelo_oauth_nonce"
+
+
+def _parse_admin_roles(raw: str) -> dict:
+    """"105:Super Administrator,116:Administrator" → {"105": "Super Administrator", ...}."""
+    out = {}
+    for part in (raw or "").split(","):
+        rid, _, name = part.partition(":")
+        if rid.strip() and name.strip():
+            out[rid.strip()] = name.strip()
+    return out
+
+
+_ADMIN_ROLE_BY_ID = _parse_admin_roles(settings.admin_role_ids)
 
 
 def _state_sig(raw: str) -> str:
@@ -169,6 +183,18 @@ async def brightspace_callback(request: Request):
             content={"error": "Estado de inicio de sesión inválido o expirado. Vuelve a iniciar sesión."},
         )
     cookie_nonce = request.cookies.get(OAUTH_NONCE_COOKIE)
+    # La cookie liga el callback al navegador que inició el login (evita que
+    # un atacante deje a la víctima con SU sesión). Solo se tolera su ausencia
+    # dentro del iframe de Brightspace (LTI), donde el navegador puede bloquear
+    # cookies de terceros; ahí el CSP frame-ancestors impide que otra web
+    # incruste el callback.
+    in_iframe = request.headers.get("sec-fetch-dest", "").lower() == "iframe"
+    if not cookie_nonce and not in_iframe:
+        logger.warning("OAuth callback: falta la cookie de nonce fuera del iframe")
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Estado de inicio de sesión no coincide. Vuelve a iniciar sesión."},
+        )
     if cookie_nonce and not hmac.compare_digest(cookie_nonce, str(payload.get("s") or "")):
         logger.warning("OAuth callback: el nonce del state no coincide con la cookie")
         return JSONResponse(
@@ -189,9 +215,10 @@ async def brightspace_callback(request: Request):
     resp = await get_http_client().post(BRIGHTSPACE_TOKEN_URL, data=data, timeout=30)
 
     if resp.status_code != 200:
+        logger.warning("OAuth token exchange falló: HTTP %s %s", resp.status_code, resp.text[:300])
         return JSONResponse(
             status_code=resp.status_code,
-            content={"error": "Token exchange falló", "detail": resp.text[:500]},
+            content={"error": "No se pudo completar el inicio de sesión. Vuelve a intentarlo."},
         )
 
     token_json = resp.json()
@@ -273,13 +300,13 @@ async def brightspace_callback(request: Request):
                 except Exception:
                     pass
 
-            # d) Fast-path por IDs conocidos.
-            if role_id == "105":
-                system_role = "Super Administrator"
-            elif role_id == "116":
-                system_role = "Administrator"
+            # d) Solo los RoleId configurados (ADMIN_ROLE_IDS) dan rol de
+            #    sistema. Antes cualquier rol cuyo nombre contuviera
+            #    "administrator" (p. ej. "Course Administrator") se volvía
+            #    superadmin con acceso a todos los cursos.
+            system_role = _ADMIN_ROLE_BY_ID.get(role_id)
 
-            # e) Fallback por nombre de rol (tenant-agnostic).
+            # e) Nombre del rol: solo para el log.
             role_name = ""
             if system_role is None and role_id:
                 try:
@@ -292,11 +319,6 @@ async def brightspace_callback(request: Request):
                 except Exception as _re:
                     logger.warning("role name lookup failed (roleId=%s): %s", role_id, _re)
 
-                rn = role_name.lower()
-                if "super administrator" in rn or "super admin" in rn:
-                    system_role = "Super Administrator"
-                elif "administrator" in rn or rn == "admin":
-                    system_role = "Administrator"
 
             logger.info(
                 "role detection: uid=%s orgId=%s roleId=%s roleName=%r -> system_role=%s",

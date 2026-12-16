@@ -48,7 +48,8 @@ def _validate_cron_secret(provided: Optional[str]) -> None:
             status_code=503,
             detail="CRON_SHARED_SECRET no configurado en el servidor",
         )
-    if not provided or provided != expected:
+    import hmac
+    if not provided or not hmac.compare_digest(str(provided), str(expected)):
         raise HTTPException(
             status_code=401,
             detail="X-Cron-Secret invalido o ausente",

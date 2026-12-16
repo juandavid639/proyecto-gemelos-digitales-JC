@@ -24,6 +24,20 @@ def client_ip(request) -> str:
     return get_remote_address(request)
 
 
+def session_key(request) -> str:
+    """Clave por usuario (sesión) para límites de costo (IA, voz): el límite
+    por IP no frena a un usuario con un script ni separa a usuarios detrás de
+    la misma IP. Sin sesión, cae a la IP."""
+    import hashlib
+
+    auth = request.headers.get("authorization") or ""
+    sid = auth[7:].strip() if auth.startswith("Bearer ") else ""
+    sid = sid or request.cookies.get("gemelo_session_id") or ""
+    if sid:
+        return "sid:" + hashlib.sha256(sid.encode()).hexdigest()[:24]
+    return "ip:" + client_ip(request)
+
+
 RATE_LIMIT_ENABLED = settings.rate_limit_enabled.lower() not in ("0", "false")
 
 limiter = Limiter(key_func=client_ip, enabled=RATE_LIMIT_ENABLED)

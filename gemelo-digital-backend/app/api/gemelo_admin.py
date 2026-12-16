@@ -280,10 +280,11 @@ async def create_announcement(payload: AnnouncementIn, request: Request):
             sent["error"] = "smtp_no_configurado"
         else:
             from_name = settings.smtp_from_name
+            import html as _html
             html = (
                 f"<div style='font-family:Arial,sans-serif;max-width:560px'>"
-                f"<h2 style='color:#0b5fff'>{subject}</h2>"
-                f"<div style='white-space:pre-wrap;font-size:15px;line-height:1.6'>{message}</div>"
+                f"<h2 style='color:#0b5fff'>{_html.escape(subject)}</h2>"
+                f"<div style='white-space:pre-wrap;font-size:15px;line-height:1.6'>{_html.escape(message)}</div>"
                 f"<hr style='border:none;border-top:1px solid #eee;margin:24px 0'>"
                 f"<p style='font-size:12px;color:#888'>Este mensaje fue enviado por el administrador de G.D · CESA.</p>"
                 f"</div>"
