@@ -42,6 +42,15 @@ logger = logging.getLogger("uvicorn.error")
 #|---------- Parámetros ----------|
 SUMMARY_TTL_S = 600.0            # caché de 10 minutos por curso
 SUMMARY_DB_TTL_S = 12 * 3600.0   # resumen guardado en Postgres: se reutiliza 12 h
+# Resumen con alguna sección en error (p. ej. 403 permanente en contenido):
+# antes no se guardaba y el curso se recalculaba en CADA visita (decenas de
+# llamadas). Ahora se guarda marcado `partial` y vale menos tiempo, para que
+# un fallo pasajero se reintente pronto.
+PARTIAL_DB_TTL_S = 15 * 60.0
+
+
+def _db_ttl(summary: Dict[str, Any]) -> float:
+    return PARTIAL_DB_TTL_S if summary.get("partial") else SUMMARY_DB_TTL_S
 SUMMARY_CACHE_MAX = 500
 CORTE_PUBLISHED_PCT = 90.0       # ≥ 90% de estudiantes con nota → publicado
 CORTE_PERIODS = (1, 2, 3)
@@ -829,12 +838,14 @@ def _cached_copy(summary: Dict[str, Any], source: str, *, stale: bool = False) -
 
 async def _compute_and_store(src, key: int, now_m: float) -> Dict[str, Any]:
     summary = await build_course_summary(src, key)
-    if not summary_has_errors(summary):
-        _remember(key, summary, now_m)
-        try:
-            await _store_save(key, summary, _utcnow())
-        except Exception as e:  # noqa: BLE001 — la BD es un acelerador, no un requisito
-            logger.warning("coordinator summary ou=%s: no se pudo guardar (%s)", key, e)
+    if summary_has_errors(summary):
+        summary["partial"] = True
+    else:
+        _remember(key, summary, now_m)  # en memoria solo los completos
+    try:
+        await _store_save(key, summary, _utcnow())
+    except Exception as e:  # noqa: BLE001 — la BD es un acelerador, no un requisito
+        logger.warning("coordinator summary ou=%s: no se pudo guardar (%s)", key, e)
     return summary
 
 
@@ -871,8 +882,9 @@ async def get_course_summary(
         if stored:
             summary, generated_at = stored
             age_s = (_utcnow() - generated_at).total_seconds()
-            if age_s < SUMMARY_DB_TTL_S:
-                _remember(key, summary, now_m)
+            if age_s < _db_ttl(summary):
+                if not summary.get("partial"):
+                    _remember(key, summary, now_m)
                 return _cached_copy(summary, "db")
             if cached_only:
                 return _cached_copy(summary, "db", stale=True)
@@ -911,7 +923,7 @@ async def stored_summaries(ou_ids: Iterable[int]) -> Dict[str, Dict[str, Any]]:
         hit = _SUMMARY_CACHE.get(ou)
         if ou in stored:
             summary, generated_at = stored[ou]
-            stale = (now - generated_at).total_seconds() >= SUMMARY_DB_TTL_S
+            stale = (now - generated_at).total_seconds() >= _db_ttl(summary)
             out[str(ou)] = _cached_copy(summary, "db", stale=stale)
         elif hit and (now_m - hit[0]) < SUMMARY_TTL_S:
             out[str(ou)] = _cached_copy(hit[1], "memory")

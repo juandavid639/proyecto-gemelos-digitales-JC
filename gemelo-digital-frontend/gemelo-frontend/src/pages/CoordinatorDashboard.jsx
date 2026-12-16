@@ -28,6 +28,7 @@ const TAB_IDS = { profesores: "profesores", cursos: "cursos", riesgo: "riesgo" }
 // Más cursos que esto no se analizan automáticamente (cada resumen consulta
 // varias cosas en Brightspace): se pide acotar o confirmar.
 const AUTO_ANALYZE_LIMIT = 150;
+const SYNC_MIN_INTERVAL_MS = 5 * 60 * 1000;
 // La última consulta se guarda en el navegador como máximo una vez por
 // segundo mientras llegan los lotes (y al salir de la página).
 const SAVE_INTERVAL_MS = 1000;
@@ -180,14 +181,17 @@ export default function CoordinatorDashboard({ onClose }) {
     return () => { alive = false; };
   }, [userId, hydrate, sync]);
 
-  // Al volver a la pestaña, traer lo que otros actualizaron mientras tanto.
+  // Al volver a la pestaña, traer lo que otros actualizaron mientras tanto
+  // (como mucho cada SYNC_MIN_INTERVAL_MS: cada sync son varias peticiones).
   const loadedIdsRef = useRef([]);
+  const lastSyncRef = useRef(0);
   loadedIdsRef.current = loadedCourses.map((c) => c.id);
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible" && loadedIdsRef.current.length && progress.done >= progress.total) {
-        sync(loadedIdsRef.current);
-      }
+      if (document.visibilityState !== "visible" || !loadedIdsRef.current.length || progress.done < progress.total) return;
+      if (Date.now() - lastSyncRef.current < SYNC_MIN_INTERVAL_MS) return;
+      lastSyncRef.current = Date.now();
+      sync(loadedIdsRef.current);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);

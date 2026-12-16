@@ -34,3 +34,14 @@ def _sin_postgres_para_resumenes(monkeypatch):
     yield
     cs.clear_summary_cache()
     gc.clear_courses_cache()
+
+
+@pytest.fixture(autouse=True)
+def _caches_gemelo_limpias():
+    """Los cachés en memoria de GemeloService (índices de RA, datos por
+    curso, memo de notas por estudiante) empiezan vacíos en cada test: los
+    fakes de distintos tests reutilizan los mismos orgUnitId/userId."""
+    from app.services.gemelo import caches
+    caches.clear_all_caches()
+    yield
+    caches.clear_all_caches()

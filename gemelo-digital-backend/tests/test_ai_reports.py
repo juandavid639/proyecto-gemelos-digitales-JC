@@ -271,3 +271,30 @@ def test_puntaje_de_atencion():
 
     assert attention_score({}) == 0
     assert attention_score({"risk": {"studentsAtRisk": [1, 2]}, "gradingBacklog": {"pending": 50}}) == 26
+
+
+def _fila(nombre, **kw):
+    base = {"curso": nombre, "profesores": [{"nombre": "Prof", "ultimoAcceso": None}], "estudiantes": 20,
+            "desempenoPromedioPct": 75.0, "enRiesgo": 1, "cortes": [{"corte": 1, "estado": "publicado"}],
+            "entregasSinCalificar": 0, "diasEntregaMasAntigua": None,
+            "notaFinalCalculada": {"promedioPct": 78.0, "estudiantesConNota": 20, "estudiantes": 20,
+                                   "distribucion": {"critico": 0, "observacion": 2, "solido": 18}, "publicadas": 0}}
+    base.update(kw)
+    return base
+
+
+def test_contexto_del_informe_compacto_y_priorizado():
+    filas = [_fila(f"Bien {i}") for i in range(200)]
+    filas.append(_fila("Vencido", cortes=[{"corte": 2, "estado": "vencido_sin_reporte"}]))
+    filas.append(_fila("Atrasado", diasEntregaMasAntigua=30, entregasSinCalificar=12))
+    texto = ai_reports.semester_context({"code": "202620", "name": "2DO"}, filas, pending=3)
+    # Cifras globales calculadas sobre los 202 cursos, aunque no vayan todos.
+    assert '"cursosAnalizados":202' in texto and '"cursosSinDatosGuardados":3' in texto
+    assert '"vencidosSinReporte":1' in texto
+    atencion = texto.split("<cursos_que_necesitan_atencion")[1].split("</cursos_que_necesitan_atencion>")[0]
+    assert "Vencido" in atencion and "2:VENC" in atencion and "Atrasado" in atencion
+    destacados = texto.split("<cursos_destacados")[1]
+    assert destacados.count("Bien ") == ai_reports.REPORT_TOP_GOOD
+    # Mucho más chico que el JSON completo que se enviaba antes.
+    viejo = json.dumps({"cursos": filas}, ensure_ascii=False, separators=(",", ":"))
+    assert len(texto) < len(viejo) / 8

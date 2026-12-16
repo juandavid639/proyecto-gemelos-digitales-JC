@@ -21,10 +21,21 @@ from app.services.risk_utils import weighted_avg, build_macro_units
 from app.services.role_utils import normalize_view_from_enrollment
 
 from app.services.gemelo.due_dates import _fill_dropbox_due_dates, _due_date_for_grade_item
-from app.services.gemelo.caches import _get_course_data_cached
+from app.services.gemelo.caches import (
+    _get_course_data_cached,
+    get_user_grade_values_cached,
+)
 from app.services.gemelo.outcome_index import _outcome_id_from_co
 
 logger = logging.getLogger("uvicorn.error")
+
+# Máximo de evaluaciones de rúbrica (una por carpeta) pedidas en paralelo por
+# estudiante. Se suma a la concurrencia por estudiante del llamador.
+_RUBRIC_ASSESSMENT_CONCURRENCY = 6
+
+# Marca de "el ítem no vino en el listado masivo de notas" (ver
+# _compute_gradebook): equivale a un 404 del endpoint por ítem.
+_NOT_IN_BULK = object()
 
 
 class StudentTwinMixin:
@@ -143,19 +154,37 @@ class StudentTwinMixin:
                 rid = rubrics[0].get("RubricId")
                 return int(rid) if rid is not None else None
 
-            for folder in [f for f in folders if _folder_rubric_id(f) is not None]:
+            rubric_folders = [f for f in folders if _folder_rubric_id(f) is not None]
+
+            # Las evaluaciones de rúbrica (una llamada por carpeta) se piden en
+            # paralelo con un semáforo acotado; antes iban en serie. El
+            # procesamiento sigue en el orden original de las carpetas y un
+            # error se relanza al llegar a su carpeta (mismo efecto que antes).
+            _rubric_sem = asyncio.Semaphore(_RUBRIC_ASSESSMENT_CONCURRENCY)
+
+            async def _fetch_assessment(folder: Dict[str, Any]) -> Dict[str, Any]:
+                async with _rubric_sem:
+                    return await self.bs.get_dropbox_rubric_assessment(
+                        orgUnitId=orgUnitId,
+                        folderId=int(folder["Id"]),
+                        rubricId=_folder_rubric_id(folder),
+                        userId=userId,
+                    )
+
+            assessments = await asyncio.gather(
+                *[_fetch_assessment(f) for f in rubric_folders],
+                return_exceptions=True,
+            )
+
+            for folder, assessment in zip(rubric_folders, assessments):
                 folderId = int(folder["Id"])
                 rubricId_int = _folder_rubric_id(folder)
                 if rubricId_int is None:
                     continue
                 rubricId = str(rubricId_int)
 
-                assessment = await self.bs.get_dropbox_rubric_assessment(
-                    orgUnitId=orgUnitId,
-                    folderId=folderId,
-                    rubricId=rubricId_int,
-                    userId=userId,
-                )
+                if isinstance(assessment, BaseException):
+                    raise assessment
 
                 rubric_detail = (
                     (folder.get("Assessment") or {}).get("Rubrics") or [{}]
@@ -556,18 +585,24 @@ class StudentTwinMixin:
             missing_values: List[Dict[str, Any]] = []
 
             # Evitar N+1: UNA llamada trae todas las notas del estudiante
-            # (/grades/values/{userId}/). Los ítems que no vengan ahí se siguen
-            # consultando uno a uno (en paralelo, acotado) para conservar la
-            # misma semántica de 404 → "no publicado / sin valor".
+            # (/grades/values/{userId}/), con memo corto compartido con las
+            # métricas masivas y el resto de builds simultáneos. Si esa llamada
+            # FUNCIONA, un ítem ausente equivale a "no publicado / sin valor"
+            # (lo mismo que daba el 404 por ítem), sin pedirlo uno a uno. Solo
+            # si el listado masivo falla o no existe se consulta ítem por ítem
+            # (en paralelo, acotado).
             bulk_values: Dict[int, Dict[str, Any]] = {}
+            bulk_ok = False
             list_values_fn = getattr(self.bs, "list_grade_values_for_user", None)
             if callable(list_values_fn):
                 try:
-                    for gv in await list_values_fn(orgUnitId, userId) or []:
+                    bulk_raw = await get_user_grade_values_cached(self.bs, orgUnitId, userId)
+                    for gv in bulk_raw or []:
                         try:
                             bulk_values[int(gv.get("GradeObjectIdentifier"))] = gv
                         except (TypeError, ValueError):
                             continue
+                    bulk_ok = True
                 except Exception as e:
                     logger.debug("grades/values masivo falló ou=%s user=%s: %s", orgUnitId, userId, e)
 
@@ -577,6 +612,8 @@ class StudentTwinMixin:
                 gid = int(it["Id"])
                 if gid in bulk_values:
                     return it, gid, bulk_values[gid], None
+                if bulk_ok:
+                    return it, gid, None, _NOT_IN_BULK
                 async with _value_sem:
                     try:
                         return it, gid, await get_value_fn(orgUnitId, gid, userId), None
@@ -593,7 +630,7 @@ class StudentTwinMixin:
                             "value": val if isinstance(val, dict) else {},
                         }
                     )
-                elif _is_404(err):
+                elif err is _NOT_IN_BULK or _is_404(err):
                     missing_values.append(
                         {
                             "gradeObjectId": gid,

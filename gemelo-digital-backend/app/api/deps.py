@@ -166,10 +166,34 @@ async def _bs_get(
 #   resultado sin corromper la entrada cacheada.
 # - Uso EXPLÍCITO (opt-in): solo los endpoints estables llaman _bs_get_cached;
 #   notas, entregas y datos "vivos" siguen usando _bs_get directo.
+# - Dedup en vuelo: peticiones idénticas simultáneas (misma clave) comparten
+#   UNA llamada a Brightspace; cada llamador recibe su propia copia.
+# - Al llenarse se descartan los expirados y luego los más antiguos (antes se
+#   vaciaba todo). El orden de inserción es el de antigüedad.
 # ──────────────────────────────────────────────────────────────────────────────
 _BS_CACHE: dict[str, tuple[float, int, object]] = {}
 _BS_CACHE_MAX = 1000
 BS_CACHE_TTL_S = 300.0  # 5 minutos
+_BS_INFLIGHT: dict[str, asyncio.Future] = {}
+
+
+def _bs_cache_store(key: str, now: float, status: int, body: object, ttl: float) -> None:
+    """Guarda una respuesta 200 manteniendo _BS_CACHE bajo _BS_CACHE_MAX."""
+    _BS_CACHE.pop(key, None)
+    if len(_BS_CACHE) >= _BS_CACHE_MAX:
+        expired = [k for k, v in _BS_CACHE.items() if (now - v[0]) >= ttl]
+        for k in expired:
+            _BS_CACHE.pop(k, None)
+        while len(_BS_CACHE) >= _BS_CACHE_MAX:
+            _BS_CACHE.pop(next(iter(_BS_CACHE)), None)
+    _BS_CACHE[key] = (now, status, copy.deepcopy(body))
+
+
+def _consume_inflight_exception(fut: asyncio.Future) -> None:
+    # Evita "Task exception was never retrieved" si todos los que esperaban
+    # fueron cancelados.
+    if not fut.cancelled():
+        fut.exception()
 
 
 def _bs_cache_key(url: str, headers: dict, params: dict | None) -> str:
@@ -191,17 +215,24 @@ async def _bs_get_cached(
     if hit and (now - hit[0]) < ttl:
         return hit[1], copy.deepcopy(hit[2])
 
-    status, body = await _bs_get(url, headers, params, timeout)
-    if status == 200:
-        if len(_BS_CACHE) >= _BS_CACHE_MAX:
-            # Purga de expirados; si sigue llena (tráfico inusual), se vacía.
-            expired = [k for k, v in _BS_CACHE.items() if (now - v[0]) >= ttl]
-            for k in expired:
-                _BS_CACHE.pop(k, None)
-            if len(_BS_CACHE) >= _BS_CACHE_MAX:
-                _BS_CACHE.clear()
-        _BS_CACHE[key] = (now, status, copy.deepcopy(body))
-    return status, body
+    task = _BS_INFLIGHT.get(key)
+    if task is None:
+        async def _run() -> tuple[int, dict | list]:
+            try:
+                status, body = await _bs_get(url, headers, params, timeout)
+                if status == 200:
+                    _bs_cache_store(key, time.monotonic(), status, body, ttl)
+                return status, body
+            finally:
+                if _BS_INFLIGHT.get(key) is task:
+                    _BS_INFLIGHT.pop(key, None)
+
+        task = asyncio.ensure_future(_run())
+        task.add_done_callback(_consume_inflight_exception)
+        _BS_INFLIGHT[key] = task
+    # shield: cancelar a un llamador no cancela la petición compartida.
+    status, body = await asyncio.shield(task)
+    return status, copy.deepcopy(body)
 
 
 async def _get_whoami_id(headers: dict) -> tuple[str | None, JSONResponse | None]:

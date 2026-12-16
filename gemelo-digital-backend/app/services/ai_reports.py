@@ -190,7 +190,6 @@ def course_row(course: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any
     teachers = summary.get("teachers") if isinstance(summary.get("teachers"), list) else []
     return {
         "curso": course.get("name"),
-        "codigo": course.get("code"),
         "profesores": [{"nombre": t.get("name"), "ultimoAcceso": t.get("lastAccess")} for t in teachers],
         "estudiantes": risk.get("studentsCount"),
         "desempenoPromedioPct": risk.get("avgCurrentPerformancePct"),
@@ -208,15 +207,129 @@ def course_row(course: Dict[str, Any], summary: Dict[str, Any]) -> Dict[str, Any
             "distribucion": final.get("distribution"),
             "publicadas": final.get("released"),
         } if final.get("available") else None,
-        "datosDe": summary.get("generatedAt"),
     }
 
 
-REPORT_SYSTEM = """Eres el asistente de coordinación académica del Visor de desempeño estudiantil de CESA. Con los datos de <datos_del_semestre> (un registro por curso: profesores, desempeño, riesgo, reporte de notas por corte, contenido y entregas sin calificar) redactas informes para coordinadores.
+#|---------- Contexto compacto del informe ----------|
+# El informe recibía un JSON con TODOS los cursos del semestre (~195k tokens
+# de entrada). Ahora las cifras globales se calculan aquí y a la IA solo van
+# los cursos que necesitan atención y una muestra de los mejores, en una tabla
+# TSV (encabezado una sola vez).
+REPORT_MAX_ATTENTION = 40
+REPORT_TOP_GOOD = 10
+_CORTE_SHORT = {"publicado": "pub", "parcial": "parc", "pendiente": "pend", "vencido_sin_reporte": "VENC"}
+
+
+def _days_since(iso: Any) -> Optional[int]:
+    from datetime import timezone
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(0, (datetime.now(timezone.utc) - dt).days)
+
+
+def _attention_score(r: Dict[str, Any]) -> float:
+    """Cuánto necesita atención un curso (0 = nada)."""
+    score = 0.0
+    score += 3 * sum(1 for c in r.get("cortes") or [] if c.get("estado") == "vencido_sin_reporte")
+    days = r.get("diasEntregaMasAntigua") or 0
+    if days > 7:
+        score += 1 + min(days, 60) / 15
+    n = r.get("estudiantes") or 0
+    if n and (r.get("enRiesgo") or 0) / n >= 0.3:
+        score += 2
+    final = (r.get("notaFinalCalculada") or {}).get("promedioPct")
+    perf = final if final is not None else r.get("desempenoPromedioPct")
+    if perf is not None and perf < 60:
+        score += 2
+    return score
+
+
+def _fmt(v: Any) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, float):
+        return f"{v:.0f}"
+    return str(v).replace("\t", " ").replace("\n", " ")
+
+
+def _tsv_row(r: Dict[str, Any]) -> str:
+    profs = "; ".join(
+        f"{p.get('nombre') or '?'} ({_fmt(_days_since(p.get('ultimoAcceso')))}d)" for p in r.get("profesores") or []
+    ) or "-"
+    cortes = " ".join(f"{c.get('corte')}:{_CORTE_SHORT.get(c.get('estado'), c.get('estado'))}" for c in r.get("cortes") or []) or "-"
+    final = r.get("notaFinalCalculada") or {}
+    return "\t".join(_fmt(x) for x in (
+        r.get("curso"), profs, r.get("estudiantes"), r.get("desempenoPromedioPct"), r.get("enRiesgo"), cortes,
+        r.get("entregasSinCalificar"), r.get("diasEntregaMasAntigua"), final.get("promedioPct"),
+        f"{_fmt(final.get('estudiantesConNota'))}/{_fmt(final.get('estudiantes'))}" if final else None,
+        final.get("publicadas") if final else None,
+    ))
+
+
+_TSV_HEADER = "curso\tprofesores (días desde su último acceso)\testudiantes\tdesempeño%\tenRiesgo\tcortes\tentregasSinCalificar\tdíasEntregaMásAntigua\tnotaFinal%\tconNotaFinal\tfinalesPublicadas"
+
+
+def semester_context(semester: Dict[str, Any], rows: List[Dict[str, Any]], pending: int) -> str:
+    """Texto del contexto: panorama calculado + tabla de cursos relevantes."""
+    students = sum(r.get("estudiantes") or 0 for r in rows)
+    perf_w = [(r["desempenoPromedioPct"], r.get("estudiantes") or 0) for r in rows if r.get("desempenoPromedioPct") is not None]
+    finals = [r["notaFinalCalculada"] for r in rows if r.get("notaFinalCalculada")]
+    final_w = [(f["promedioPct"], f.get("estudiantesConNota") or 0) for f in finals if f.get("promedioPct") is not None]
+    cortes = [c for r in rows for c in r.get("cortes") or []]
+    dist = {"critico": 0, "observacion": 0, "solido": 0}
+    for f in finals:
+        for k in dist:
+            dist[k] += int((f.get("distribucion") or {}).get(k) or 0)
+
+    def wavg(pairs):
+        tot = sum(w for _, w in pairs)
+        return round(sum(v * w for v, w in pairs) / tot, 1) if tot else None
+
+    panorama = {
+        "semestre": {"codigo": semester.get("code"), "nombre": semester.get("name")},
+        "cursosAnalizados": len(rows),
+        "cursosSinDatosGuardados": pending,
+        "estudiantes": students,
+        "desempenoPromedioPct": wavg(perf_w),
+        "estudiantesEnRiesgo": sum(r.get("enRiesgo") or 0 for r in rows),
+        "cortes": {
+            "total": len(cortes),
+            "publicados": sum(1 for c in cortes if c.get("estado") == "publicado"),
+            "vencidosSinReporte": sum(1 for c in cortes if c.get("estado") == "vencido_sin_reporte"),
+        },
+        "entregasSinCalificar": sum(r.get("entregasSinCalificar") or 0 for r in rows),
+        "cursosConNotaFinal": len(finals),
+        "notaFinalPromedioPct": wavg(final_w),
+        "notaFinalDistribucion": dist,
+    }
+    ranked = sorted(rows, key=_attention_score, reverse=True)
+    attention = [r for r in ranked if _attention_score(r) > 0][:REPORT_MAX_ATTENTION]
+    good_pool = [r for r in rows if _attention_score(r) == 0 and (r.get("estudiantes") or 0) > 0]
+    good = sorted(
+        good_pool,
+        key=lambda r: ((r.get("notaFinalCalculada") or {}).get("promedioPct") or r.get("desempenoPromedioPct") or 0),
+        reverse=True,
+    )[:REPORT_TOP_GOOD]
+    parts = [
+        "<panorama>", json.dumps(panorama, ensure_ascii=False, separators=(",", ":")), "</panorama>",
+        f"<cursos_que_necesitan_atencion total=\"{sum(1 for r in rows if _attention_score(r) > 0)}\" mostrados=\"{len(attention)}\">",
+        _TSV_HEADER, *(_tsv_row(r) for r in attention), "</cursos_que_necesitan_atencion>",
+        f"<cursos_destacados mostrados=\"{len(good)}\">", _TSV_HEADER, *(_tsv_row(r) for r in good), "</cursos_destacados>",
+    ]
+    return "\n".join(parts)
+
+
+REPORT_SYSTEM = """Eres el asistente de coordinación académica del Visor de desempeño estudiantil de CESA. Con los datos de <datos_del_semestre> redactas informes para coordinadores. Trae: <panorama> (cifras globales ya calculadas: úsalas tal cual, no las recalcules), <cursos_que_necesitan_atencion> y <cursos_destacados>, tablas separadas por tabuladores con encabezado. En la columna cortes, "1:pub 2:VENC" significa corte 1 publicado y corte 2 vencido sin reporte (pub = publicado, parc = parcial, pend = pendiente, VENC = vencido sin reporte). "-" = sin dato.
 
 - Los porcentajes van de 0 a 100; la nota sobre 10 es el porcentaje dividido entre 10.
-- Estados de corte: "publicado", "parcial", "pendiente", "vencido_sin_reporte" (el más grave).
-- `notaFinalCalculada` es la "Calificación final calculada" del libro de calificaciones de Brightspace (promedio en %, cuántos estudiantes la tienen, distribución crítico <50% / observación 50-70% / sólido >=70% y cuántas están publicadas). Es la referencia principal del resultado del curso; si es null, el curso no tiene calificación final configurada.
+- El corte vencido sin reporte es el estado más grave.
+- La nota final (notaFinal%) es la "Calificación final calculada" del libro de calificaciones de Brightspace (promedio en %, cuántos estudiantes la tienen, distribución crítico <50% / observación 50-70% / sólido >=70% y cuántas están publicadas). Es la referencia principal del resultado del curso; si es null, el curso no tiene calificación final configurada.
 - Un valor null significa que no hay dato; no lo trates como cero.
 - Basa cada afirmación en los datos, con cifras; nunca inventes cursos, profesores ni números.
 - No escribas nombres internos de los datos (como `usaCortes`, `datosDe` o `null`); explícalos con palabras ("no usa cortes", "sin dato").
@@ -253,13 +366,7 @@ async def generate_semester_report(
     """Redacta y guarda el informe del semestre."""
     from app.config import settings
 
-    data = {
-        "semestre": {"codigo": semester.get("code"), "nombre": semester.get("name")},
-        "cursosAnalizados": len(rows),
-        "cursosSinDatosGuardados": pending,
-        "cursos": rows,
-    }
-    text_ctx = json.dumps(data, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    text_ctx = semester_context(semester, rows, pending)
     params = ca.build_request(
         "", [], REPORT_INSTRUCTION, settings.assistant_model,
         system_prompt=REPORT_SYSTEM, tools=False, max_tokens=8000, effort="medium",

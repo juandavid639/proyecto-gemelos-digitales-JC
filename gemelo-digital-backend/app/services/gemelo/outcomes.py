@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.gemelo.caches import (
     _OUTCOME_SETS_CACHE,
@@ -13,6 +13,10 @@ from app.services.gemelo.caches import (
     _ALIGN_TTL,
     _QUIZ_ALIGN_CACHE,
     _QUIZ_ALIGN_TTL,
+    _EMPTY_RESULT_TTL,
+    _index_lock,
+    _is_absent_error,
+    get_user_grade_values_cached,
 )
 from app.services.gemelo.outcome_index import (
     _first_leaf_outcome,
@@ -24,14 +28,33 @@ from app.services.gemelo.outcome_index import (
 logger = logging.getLogger("uvicorn.error")
 
 
+def _fresh_index(cached: Any, ttl: float) -> bool:
+    """True si la entrada (ts, idx) sigue vigente. Un índice vacío vive solo
+    _EMPTY_RESULT_TTL (negative caching): así los cursos sin RA no golpean
+    Brightspace en cada build_gemelo, pero si el docente crea RA se ven en
+    pocos minutos."""
+    if not cached:
+        return False
+    eff_ttl = ttl if cached[1] else min(ttl, _EMPTY_RESULT_TTL)
+    return (time.monotonic() - cached[0]) < eff_ttl
+
+
 class OutcomesMixin:
     async def _get_outcome_index(self, orgUnitId: int) -> Dict[str, Dict[str, str]]:
         """Índice { outcomeUuid : {code,title,description} } del curso,
-        cacheado en memoria por orgUnitId (TTL 10 min)."""
-        now = time.monotonic()
+        cacheado en memoria por orgUnitId (TTL 10 min; vacío 2 min).
+        Los misses concurrentes del mismo curso comparten una sola llamada."""
         cached = _OUTCOME_SETS_CACHE.get(orgUnitId)
-        if cached and (now - cached[0]) < _OUTCOME_SETS_TTL:
+        if _fresh_index(cached, _OUTCOME_SETS_TTL):
             return cached[1]
+        async with _index_lock("outcome_sets", orgUnitId):
+            cached = _OUTCOME_SETS_CACHE.get(orgUnitId)
+            if _fresh_index(cached, _OUTCOME_SETS_TTL):
+                return cached[1]
+            return await self._fetch_outcome_index(orgUnitId)
+
+    async def _fetch_outcome_index(self, orgUnitId: int) -> Dict[str, Dict[str, str]]:
+        cacheable = True
         try:
             payload = await self.bs.list_outcome_sets(orgUnitId)
         except Exception as e:
@@ -39,6 +62,9 @@ class OutcomesMixin:
                 "outcome_index: list_outcome_sets falló para %s: %s", orgUnitId, e
             )
             payload = None
+            # 403/404 = el curso no tiene (o no expone) RA: es definitivo y se
+            # cachea vacío. Errores transitorios (red, 5xx) no se cachean.
+            cacheable = _is_absent_error(e, (403, 404))
         idx = _index_outcome_sets(payload)
         if not idx:
             # DIAG: por qué el índice sale vacío. Volcamos forma del payload.
@@ -77,8 +103,8 @@ class OutcomesMixin:
                 )
             except Exception as e:
                 logger.info("DIAG outcome_index dump failed: %s", e)
-        if idx:
-            _OUTCOME_SETS_CACHE[orgUnitId] = (now, idx)
+        if cacheable:
+            _OUTCOME_SETS_CACHE[orgUnitId] = (time.monotonic(), idx)
         return idx
 
     async def _get_alignment_index(self, orgUnitId: int) -> Dict[str, List[str]]:
@@ -86,12 +112,32 @@ class OutcomesMixin:
         endpoint bulk /lo/alignments/.
 
         Es el puente rúbrica→outcome que CriteriaOutcome no trae. Se
-        cachea por orgUnitId (TTL 10 min). Devuelve {} si el tenant no
-        expone /lo/alignments/ (404) o falta el scope (403)."""
-        now = time.monotonic()
+        cachea por orgUnitId (TTL 10 min; vacío 2 min). Devuelve {} si el
+        tenant no expone /lo/alignments/ (404) o falta el scope (403)."""
         cached = _ALIGN_CACHE.get(orgUnitId)
-        if cached and (now - cached[0]) < _ALIGN_TTL:
+        if _fresh_index(cached, _ALIGN_TTL):
             return cached[1]
+        return (await self._get_alignment_indexes(orgUnitId))[0]
+
+    async def _get_alignment_indexes(
+        self, orgUnitId: int
+    ) -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
+        """(índice rúbrica→outcomes, índice quiz→outcomes) del curso.
+
+        Ambos salen del MISMO payload de /lo/alignments/: se pide UNA vez y
+        se llenan los dos cachés (antes cada índice hacía su propia llamada).
+        Los misses concurrentes del mismo curso comparten esa llamada."""
+        async with _index_lock("alignments", orgUnitId):
+            rub = _ALIGN_CACHE.get(orgUnitId)
+            quiz = _QUIZ_ALIGN_CACHE.get(orgUnitId)
+            if _fresh_index(rub, _ALIGN_TTL) and _fresh_index(quiz, _QUIZ_ALIGN_TTL):
+                return rub[1], quiz[1]
+            return await self._fetch_alignment_indexes(orgUnitId)
+
+    async def _fetch_alignment_indexes(
+        self, orgUnitId: int
+    ) -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
+        cacheable = True
         try:
             payload = await self.bs.list_alignments(orgUnitId)
         except Exception as e:
@@ -99,7 +145,11 @@ class OutcomesMixin:
                 "alignment_index: list_alignments falló para %s: %s", orgUnitId, e
             )
             payload = None
+            # El cliente real ya devuelve [] ante 403/404; una excepción aquí
+            # es un fallo inesperado/transitorio: no se cachea.
+            cacheable = False
         idx = _index_alignments(payload)
+        quiz_idx = _index_quiz_alignments(payload)
         if not idx:
             # DIAG: por qué el índice sale vacío. Volcamos la forma cruda.
             try:
@@ -116,30 +166,22 @@ class OutcomesMixin:
                 )
             except Exception as e:
                 logger.info("DIAG alignment_index dump failed: %s", e)
-        if idx:
+        if cacheable:
+            now = time.monotonic()
             _ALIGN_CACHE[orgUnitId] = (now, idx)
-        return idx
+            _QUIZ_ALIGN_CACHE[orgUnitId] = (now, quiz_idx)
+        return idx, quiz_idx
 
     async def _get_quiz_alignment_index(
         self, orgUnitId: int
     ) -> Dict[str, List[str]]:
         """Índice { str(quizId) : [outcomeId, ...] } del curso, vía el bulk
-        /lo/alignments/ filtrando ActivityType == Quiz. Cacheado 10 min."""
-        now = time.monotonic()
+        /lo/alignments/ filtrando ActivityType == Quiz. Cacheado 10 min
+        (vacío 2 min); comparte la llamada con _get_alignment_index."""
         cached = _QUIZ_ALIGN_CACHE.get(orgUnitId)
-        if cached and (now - cached[0]) < _QUIZ_ALIGN_TTL:
+        if _fresh_index(cached, _QUIZ_ALIGN_TTL):
             return cached[1]
-        try:
-            payload = await self.bs.list_alignments(orgUnitId)
-        except Exception as e:
-            logger.warning(
-                "quiz_alignment_index: list_alignments falló %s: %s", orgUnitId, e
-            )
-            payload = None
-        idx = _index_quiz_alignments(payload)
-        if idx:
-            _QUIZ_ALIGN_CACHE[orgUnitId] = (now, idx)
-        return idx
+        return (await self._get_alignment_indexes(orgUnitId))[1]
 
     async def build_quiz_outcomes(
         self,
@@ -201,7 +243,8 @@ class OutcomesMixin:
 
         async def _one_student(uid: int) -> None:
             try:
-                values = await self.bs.list_grade_values_for_user(orgUnitId, uid)
+                # Memo corto compartido con build_gemelo / métricas masivas.
+                values = await get_user_grade_values_cached(self.bs, orgUnitId, uid)
             except Exception:
                 return
             # quizId -> pct de ESTE estudiante

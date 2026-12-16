@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,9 +13,23 @@ from app.services.risk_utils import weighted_avg
 from app.services.text_utils import _is_corte_item
 
 from app.services.gemelo.due_dates import _fill_dropbox_due_dates, _due_date_for_grade_item
-from app.services.gemelo.caches import _get_course_data_cached
+from app.services.gemelo.caches import (
+    _caller_scope,
+    _get_course_data_cached,
+    _is_absent_error,
+    get_user_grade_values_cached,
+)
 
 logger = logging.getLogger("uvicorn.error")
+
+# TTL del resultado combinado de final_grades_by_user (incluye el fallback
+# por estudiante y el None de "curso sin calificación final").
+_FINAL_GRADES_TTL = 120  # 2 min
+
+
+class _NoCachear(Exception):
+    """Envuelve un error transitorio para que _get_course_data_cached no lo
+    cachee; final_grades_by_user lo traduce a None igual que antes."""
 
 
 class GradebookMixin:
@@ -48,13 +63,40 @@ class GradebookMixin:
     ) -> Optional[Dict[int, Dict[str, Any]]]:
         """Calificación final calculada de Brightspace por estudiante:
         {userId: {"pct": 0-100 | None, "released": bool}}. None si el curso no
-        tiene ítem de calificación final (404) o no se pudo leer."""
+        tiene ítem de calificación final (404) o no se pudo leer.
+
+        El resultado combinado (listado + fallback por estudiante, y también
+        el None del 404) se cachea _FINAL_GRADES_TTL por (llamador, curso,
+        conjunto de estudiantes): repetir /students no rehace las N llamadas
+        del fallback. Los errores transitorios no se cachean."""
+        list_fn = getattr(self.bs, "list_final_grade_values", None)
+        if not callable(list_fn):
+            return None
+        wanted = sorted({int(u) for u in student_ids})
+        ids_hash = hashlib.sha256(
+            ",".join(str(u) for u in wanted).encode("utf-8")
+        ).hexdigest()[:16]
+        kind = f"final_grades_by_user:{_caller_scope(self.bs)}:{ids_hash}"
+        try:
+            out = await _get_course_data_cached(
+                kind, orgUnitId,
+                lambda: self._final_grades_by_user_uncached(orgUnitId, wanted),
+                ttl=_FINAL_GRADES_TTL,
+            )
+        except _NoCachear:
+            return None
+        if out is None:
+            return None
+        # Copia por llamador: el resultado cacheado no se debe mutar.
+        return {uid: dict(v) for uid, v in out.items()}
+
+    async def _final_grades_by_user_uncached(
+        self, orgUnitId: int, student_ids: List[int]
+    ) -> Optional[Dict[int, Dict[str, Any]]]:
         from app.services.coordinator_summary import grade_pct
 
         list_fn = getattr(self.bs, "list_final_grade_values", None)
         one_fn = getattr(self.bs, "get_final_calculated_grade", None)
-        if not callable(list_fn):
-            return None
         wanted = {int(u) for u in student_ids}
         try:
             rows = await _get_course_data_cached(
@@ -62,7 +104,9 @@ class GradebookMixin:
             )
         except Exception as e:  # noqa: BLE001 — 404: curso sin calificación final
             logger.info("final grades ou=%s no disponibles: %s", orgUnitId, str(e)[:120])
-            return None
+            if _is_absent_error(e):
+                return None  # definitivo: se cachea el "sin calificación final"
+            raise _NoCachear() from e
 
         out: Dict[int, Dict[str, Any]] = {}
         for r in rows if isinstance(rows, list) else []:
@@ -182,7 +226,9 @@ class GradebookMixin:
         _course_start = await self._course_start_date(orgUnitId)
 
         async def _calc_one(uid: int) -> Tuple[int, Dict[str, Any]]:
-            vals = await list_values_fn(orgUnitId, uid)
+            # Memo corto (60 s) compartido con build_gemelo y el resto de
+            # builds simultáneos: una sola llamada por estudiante.
+            vals = await get_user_grade_values_cached(self.bs, orgUnitId, uid)
 
             by_id: Dict[int, Dict[str, Any]] = {}
             if isinstance(vals, list):

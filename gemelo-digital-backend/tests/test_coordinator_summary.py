@@ -567,9 +567,19 @@ class TestPersistentCache:
         assert nuevo == {"orgUnitId": 8, "pending": True}
         assert src.calls == {}
 
-    async def test_no_guarda_resumenes_con_errores(self, store):
-        await cs.get_course_summary(FakeSource(fail={"content"}), 7)
-        assert store.saved == []
+    async def test_resumen_con_errores_se_guarda_como_parcial_con_ttl_corto(self, store):
+        """Un 403 permanente en una sección ya no obliga a recalcular el curso
+        en cada visita; el parcial vale PARTIAL_DB_TTL_S y luego se reintenta."""
+        src = FakeSource(fail={"content"})
+        out = await cs.get_course_summary(src, 7)
+        assert out["partial"] is True and store.saved == [7]
+        cs.clear_summary_cache()
+        again = await cs.get_course_summary(src, 7)
+        assert again["cacheSource"] == "db" and src.calls["content"] == 1
+        summary, _ = store.rows[7]
+        store.rows[7] = (summary, cs._utcnow() - timedelta(seconds=cs.PARTIAL_DB_TTL_S + 1))
+        await cs.get_course_summary(src, 7)
+        assert src.calls["content"] == 2  # parcial vencido: se reintenta
 
     async def test_refresh_ignora_lo_guardado(self, store):
         src = FakeSource()

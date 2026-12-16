@@ -54,6 +54,14 @@ async def _refresh_overview_db_bg(orgUnitId: int, access_token: str) -> None:
     Recibe el token como string (no el Request original) para no depender
     del scope de la request, que ya termino al ejecutarse esta tarea.
     """
+    from app.services import job_lease
+
+    # Una sola tarea ECS a la vez refresca cada curso: antes cada fallback
+    # (de cualquier profesor, en cualquier tarea) lanzaba otro classlist + N
+    # llamadas de notas para el mismo curso.
+    if not await asyncio.to_thread(job_lease.claim, "overview_refresh", str(orgUnitId), 600):
+        logger.info("Refresh DB ou=%s ya en curso en otra tarea; se omite", orgUnitId)
+        return
     try:
         bs = BrightspaceClient(tokens={"access_token": access_token})
         sync_svc = SyncService(bs)
@@ -77,6 +85,8 @@ async def _refresh_overview_db_bg(orgUnitId: int, access_token: str) -> None:
             "Refresh DB en background fallo ou=%s: %s",
             orgUnitId, e,
         )
+    finally:
+        await asyncio.to_thread(job_lease.finish, "overview_refresh", str(orgUnitId))
 
 
 def _extract_access_token_from_client(bs: BrightspaceClient) -> Optional[str]:
@@ -109,6 +119,7 @@ import time as _time
 import asyncio as _asyncio
 _RA_DASHBOARD_CACHE: dict = {}
 _RA_DASHBOARD_TTL = 300  # 5 minutos
+_RA_EMPTY_TTL = 120     # curso sin RA: cache corto
 _RA_DASHBOARD_LOCKS: dict = {}  # un Lock por orgUnitId para evitar stampede
 
 
@@ -226,8 +237,10 @@ async def gemelo_course_overview(
     request: Request,
     orgUnitId: int,
     background_tasks: BackgroundTasks,
+    # 50 min: el cron refresca cada 30 min y la corrida tarda; con 30 los
+    # últimos cursos de cada corrida caían siempre al camino lento.
     fresh_max_minutes: int = Query(
-        30,
+        50,
         ge=0,
         le=525600,  # 1 ano — escape para forzar DB con data muy vieja en pruebas
         description="Edad maxima (minutos) para servir desde DB. 0 = forzar Brightspace.",
@@ -366,10 +379,10 @@ async def gemelo_course_ra_dashboard(
         now_ts = _time.time()
         cached = _RA_DASHBOARD_CACHE.get(orgUnitId)
         if cached and (now_ts - cached["ts"] < _RA_DASHBOARD_TTL):
-            cached_ras = (cached["data"].get("ras") or [])
-            # Cachea si hay resultados de aprendizaje (aunque sean sin datos de
-            # rúbrica: cursos evaluados solo por quiz igual listan sus RAs).
-            if cached_ras:
+            # Un curso SIN resultados de aprendizaje también se cachea (antes
+            # se recalculaba N gemelos en cada carga), con TTL corto por si
+            # el vacío vino de un fallo pasajero.
+            if (cached["data"].get("ras") or []) or (now_ts - cached["ts"] < _RA_EMPTY_TTL):
                 return cached["data"]
 
         # Adquirir lock por curso para evitar que requests concurrentes
@@ -379,8 +392,7 @@ async def gemelo_course_ra_dashboard(
             now_ts = _time.time()
             cached = _RA_DASHBOARD_CACHE.get(orgUnitId)
             if cached and (now_ts - cached["ts"] < _RA_DASHBOARD_TTL):
-                cached_ras = (cached["data"].get("ras") or [])
-                if cached_ras:
+                if (cached["data"].get("ras") or []) or (now_ts - cached["ts"] < _RA_EMPTY_TTL):
                     return cached["data"]
 
             students_payload = await svc.list_course_students(orgUnitId)
