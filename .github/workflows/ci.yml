@@ -67,7 +67,11 @@ jobs:
           pip install -r requirements.txt
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
 
+      # app/db/session.py exige DATABASE_URL al importarse. Los tests nunca
+      # se conectan (usan dobles), así que basta una URL que no apunta a nada.
       - name: Correr tests
+        env:
+          DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:1/ci
         run: python -m pytest -q
 
   frontend:
