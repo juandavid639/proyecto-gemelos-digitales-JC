@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { fmtGrade10FromPct } from "../../../utils/helpers";
+import { fmtGrade10FromPct, gradePctOf, PASS_PCT } from "../../../utils/helpers";
 import { parseVoiceCommand, findLowestResultStudent, findHighestRiskStudent, findStudentByName } from "../../../utils/voiceCommands";
 
 /**
@@ -44,7 +44,7 @@ export function useVoiceSearch({
           setActiveSection("students");
           setSelectedStudent(student);
           setDrawerTab("resumen");
-          setVoiceFeedback(`Abriendo a ${student.displayName} — nota más baja: ${fmtGrade10FromPct(student.currentPerformancePct)}.`);
+          setVoiceFeedback(`Abriendo a ${student.displayName} — nota más baja: ${fmtGrade10FromPct(gradePctOf(student))}.`);
         } else {
           setVoiceFeedback("No encontré estudiantes con calificación disponible.");
         }
@@ -77,7 +77,7 @@ export function useVoiceSearch({
         setOnlyRisk(false);
         setQuery(""); // will filter via advancedQuery
         setAdvancedQuery({ mode: "approved", target: null });
-        setVoiceFeedback("Mostrando estudiantes aprobados (nota ≥ 7.0).");
+        setVoiceFeedback(`Mostrando estudiantes aprobados (nota ≥ ${(PASS_PCT / 10).toFixed(1)}).`);
         return;
       }
       case "find_student_by_name": {

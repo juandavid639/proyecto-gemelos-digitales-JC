@@ -92,6 +92,30 @@ def _get_thresholds(course_cfg: Any, legacy_cfg: Any) -> Dict[str, float]:
 
 
 #|---------- Lectura del tipo y parametros de la escala ----------|
+def course_thresholds(org_unit_id: int) -> Dict[str, float]:
+    """Umbrales (critical / watch) del curso según su configuración, con los
+    defaults institucionales si no tiene. Para los caminos que no cargan el
+    bundle (snapshots, resumen desde la BD, coordinación, asistente): así el
+    riesgo es el mismo en todas las páginas."""
+    try:
+        from app.config_loader import load_course_bundle
+        bundle = load_course_bundle(int(org_unit_id))
+    except Exception:  # noqa: BLE001 — curso sin configuración propia
+        bundle = {}
+    bundle = bundle if isinstance(bundle, dict) else {}
+    return _get_thresholds(bundle.get("course"), bundle.get("rubricsModel"))
+
+
+def course_config(org_unit_id: int) -> Any:
+    """Configuración del curso (objeto `course` del bundle) o None."""
+    try:
+        from app.config_loader import load_course_bundle
+        bundle = load_course_bundle(int(org_unit_id))
+    except Exception:  # noqa: BLE001
+        return None
+    return bundle.get("course") if isinstance(bundle, dict) else None
+
+
 def _get_scale_settings(legacy_cfg: Any) -> Tuple[str, float]:
     """
     Devuelve (scale_type, max_level_points) leidos del config.

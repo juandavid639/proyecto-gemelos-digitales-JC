@@ -4,7 +4,10 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianG
 import StudentAvatar from "../../components/ui/StudentAvatar";
 import SharedCesaLoader from "../../components/ui/CesaLoader";
 import { apiUrl } from "../../utils/api";
-import { normStatus, fmtPct, fmtGrade10FromPct, computeRiskFromPct } from "../../utils/helpers";
+import {
+  normStatus, fmtPct, fmtGrade10FromPct, gradePctOf, riskOf,
+  DEFAULT_THRESHOLDS, GRADE_BANDS, countGradeBands,
+} from "../../utils/helpers";
 import { COLORS, colorForPct } from "../../utils/colors";
 import { isStudentRole } from "../../utils/roles";
 import { StatusBadge, CircularRing, Card, Stat, InfoTooltip } from "./primitives";
@@ -634,8 +637,8 @@ export function EvidencesTimeline({ evidences, thresholds }) {
                   contentStyle={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text)" }}
                   labelStyle={{ color: "var(--text)" }}
                 />
-                <ReferenceLine y={Number(thresholds?.watch || 70)} stroke={COLORS.watch} strokeDasharray="4 4" label={{ value: "70%", fill: COLORS.watch, fontSize: 10 }} />
-                <ReferenceLine y={Number(thresholds?.critical || 50)} stroke={COLORS.critical} strokeDasharray="4 4" label={{ value: "50%", fill: COLORS.critical, fontSize: 10 }} />
+                <ReferenceLine y={Number(thresholds?.watch ?? DEFAULT_THRESHOLDS.watch)} stroke={COLORS.watch} strokeDasharray="4 4" label={{ value: `${Number(thresholds?.watch ?? DEFAULT_THRESHOLDS.watch)}%`, fill: COLORS.watch, fontSize: 10 }} />
+                <ReferenceLine y={Number(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical)} stroke={COLORS.critical} strokeDasharray="4 4" label={{ value: `${Number(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical)}%`, fill: COLORS.critical, fontSize: 10 }} />
                 <Line type="monotone" dataKey="pct" stroke={COLORS.brand} strokeWidth={2} dot={{ fill: COLORS.brand, r: 4 }} activeDot={{ r: 6 }} />
               </LineChart>
             </ResponsiveContainer>
@@ -844,7 +847,9 @@ export function CourseItem({ course, isActive, isCurrent, onSelect, accent }) {
 }
 
 export function StudentCard({ s, onOpen, weakestMacro }) {
-  const gradeColor = colorForPct(s.currentPerformancePct, null);
+  // Anillo con la nota del estudiante: nota final ?? promedio de lo calificado
+  const gradePct = gradePctOf(s);
+  const gradeColor = colorForPct(gradePct, null);
   const covColor   = colorForPct(s.coveragePct, null);
   return (
     <div
@@ -871,7 +876,7 @@ export function StudentCard({ s, onOpen, weakestMacro }) {
 
       {/* Rings + stats row */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-        <CircularRing pct={s.currentPerformancePct ?? 0} size={56} stroke={5} color={gradeColor} label={fmtGrade10FromPct(s.currentPerformancePct)} fontSize={11} />
+        <CircularRing pct={gradePct ?? 0} size={56} stroke={5} color={gradeColor} label={fmtGrade10FromPct(gradePct)} fontSize={11} />
         <CircularRing pct={s.coveragePct ?? 0} size={56} stroke={5} color={covColor} label={fmtPct(s.coveragePct)} fontSize={10} />
         <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 10, color: "var(--muted)", fontWeight: 700 }}>NOTA · COBERTURA</div>
@@ -906,32 +911,35 @@ export function StudentCard({ s, onOpen, weakestMacro }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // GradeDistributionCard — Barra de distribución de notas (inline en dashboard)
 // ─────────────────────────────────────────────────────────────────────────────
-// (el padre también pasa `thresholds`; las bandas son fijas y no lo usan)
-export function GradeDistributionCard({ studentRows, style }) {
+// Las bandas del histograma son fijas (GRADE_BANDS); los conteos de riesgo usan
+// la nota de cada fila (nota final ?? promedio) con los umbrales del curso.
+const GRADE_BAND_COLORS = {
+  "9-10": "#12B76A",
+  "8-9": "#32D583",
+  "7-8": "#6CE9A6",
+  "6-7": "#FCD385",
+  "5-6": "#F79009",
+  lt5: "#D92D20",
+};
+
+export function GradeDistributionCard({ studentRows, thresholds, style }) {
   const rows = Array.isArray(studentRows) ? studentRows : [];
-  const withGrades = rows.filter(s => s.currentPerformancePct != null);
-  const bands = [
-    { label: "9–10", color: "#12B76A", min: 9,   max: 10 },
-    { label: "8–9",  color: "#32D583", min: 8,   max: 9  },
-    { label: "7–8",  color: "#6CE9A6", min: 7,   max: 8  },
-    { label: "6–7",  color: "#FCD385", min: 6,   max: 7  },
-    { label: "5–6",  color: "#F79009", min: 5,   max: 6  },
-    { label: "<5",   color: "#D92D20", min: 0,   max: 5  },
-  ].map(b => ({
+  const bandCounts = countGradeBands(rows);
+  const bands = GRADE_BANDS.map(b => ({
     ...b,
-    count: withGrades.filter(s => {
-      const g = s.currentPerformancePct / 10;
-      return b.min === 0 ? g < 5 : g >= b.min && g < b.max;
-    }).length,
+    color: GRADE_BAND_COLORS[b.key],
+    count: bandCounts[b.key] ?? 0,
   }));
   const maxBand = Math.max(...bands.map(b => b.count), 1);
-  const bajos  = rows.filter(s => computeRiskFromPct(s.currentPerformancePct) === "bajo");
-  const medios = rows.filter(s => computeRiskFromPct(s.currentPerformancePct) === "medio");
-  const altos  = rows.filter(s => computeRiskFromPct(s.currentPerformancePct) === "alto");
-  const zeros  = rows.filter(s => s.currentPerformancePct == null);
+  const bajos  = rows.filter(s => riskOf(s, thresholds) === "bajo");
+  const medios = rows.filter(s => riskOf(s, thresholds) === "medio");
+  const altos  = rows.filter(s => riskOf(s, thresholds) === "alto");
+  const zeros  = rows.filter(s => gradePctOf(s) == null);
+  const crit10 = fmtGrade10FromPct(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical);
+  const watch10 = fmtGrade10FromPct(thresholds?.watch ?? DEFAULT_THRESHOLDS.watch);
 
   return (
-    <Card style={style} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>📊 Distribución de calificaciones <InfoTooltip text="Histograma de calificaciones de los estudiantes en rangos de 1 punto. Los colores reflejan el estado: rojo=crítico (<5), amarillo=seguimiento (5-7), verde=óptimo (≥7). Excluye columnas 'Corte' para evitar doble conteo." /></span>} accent="brand">
+    <Card style={style} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>📊 Distribución de calificaciones <InfoTooltip text={`Histograma de la nota final de los estudiantes (o el promedio de lo calificado si el curso no tiene nota final) en rangos de 1 punto. Los conteos de riesgo usan los umbrales del curso: alto (<${crit10}), medio (${crit10}–${watch10}), OK (≥${watch10}). Excluye columnas 'Corte' para evitar doble conteo.`} /></span>} accent="brand">
       <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
         {bands.map(b => (
           <div key={b.label} style={{ display: "flex", alignItems: "center", gap: 8 }}>

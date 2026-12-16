@@ -2,7 +2,7 @@ import React from "react";
 import { COLORS, colorForPct } from "../../utils/colors";
 import { STUDENT_CSV_COLUMNS, downloadCsv, exportCourseReport, exportStudentsCsv } from "../../utils/export";
 import StudentAvatar from "../../components/ui/StudentAvatar";
-import { computeRiskFromPct, fmtGrade10FromPct, fmtPct } from "../../utils/helpers";
+import { riskOf, fmtGrade10FromPct, fmtPct } from "../../utils/helpers";
 import { Card, ProgressBar, SortTh, StatusBadge } from "./primitives";
 import { StudentCard } from "./panels";
 import { fmtLastAccess } from "./utils";
@@ -174,7 +174,7 @@ export function StudentsTab({
             </div>
             <button
               className="btn"
-              onClick={() => exportCourseReport(studentRows, courseInfo, overview)}
+              onClick={() => exportCourseReport(studentRows, courseInfo, overview, thresholds)}
               title="Generar reporte imprimible (PDF via Print)"
               aria-label="Generar reporte imprimible"
               style={{ fontSize: 11, padding: "6px 10px" }}
@@ -643,7 +643,8 @@ export function StudentsTab({
 
                   const groups = { alto: [], medio: [], bajo: [], pending: [] };
                   for (const s of sortedStudents) {
-                    const r = computeRiskFromPct(s.currentPerformancePct);
+                    // Mismo riesgo que muestra la fila (nota final ?? promedio, umbrales del curso)
+                    const r = riskOf(s, thresholds);
                     if (groups[r]) groups[r].push(s);
                   }
                   const groupMeta = [

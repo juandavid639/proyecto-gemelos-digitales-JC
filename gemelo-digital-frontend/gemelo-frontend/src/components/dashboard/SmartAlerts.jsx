@@ -4,6 +4,7 @@ import {
   CalendarClock, Trophy, BarChart3, Target, Siren, Compass, Puzzle, Telescope,
   ChevronDown, ChevronUp,
 } from "lucide-react";
+import { DEFAULT_THRESHOLDS, gradePctOf } from "../../utils/helpers";
 
 /**
  * SmartAlerts: analyzes studentRows and course data to generate
@@ -66,6 +67,7 @@ function SmartAlerts({
   overview = null,
   contentKpis = null,
   backendAlerts = null,
+  thresholds = null,
   onStudentClick = () => {},
 }) {
   const alerts = useMemo(() => {
@@ -85,17 +87,20 @@ function SmartAlerts({
 
     if (loaded.length === 0) return out;
 
-    // 1. Students with failing grade (< 5.0)
-    const failing = loaded.filter(
-      (s) => s.currentPerformancePct != null && s.currentPerformancePct < 50
-    );
+    // 1. Estudiantes con nota (nota final ?? promedio de lo calificado) por
+    // debajo del umbral crítico del curso
+    const criticalPct = Number(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical);
+    const failing = loaded.filter((s) => {
+      const g = gradePctOf(s);
+      return g != null && Number(g) < criticalPct;
+    });
     if (failing.length > 0) {
       out.push({
         id: "failing",
         severity: "critical",
         icon: AlertOctagon,
-        title: `${failing.length} estudiante${failing.length !== 1 ? "s" : ""} con nota reprobatoria`,
-        message: `Nota actual menor a 5.0. Requieren intervención urgente.`,
+        title: `${failing.length} estudiante${failing.length !== 1 ? "s" : ""} con nota crítica`,
+        message: `Nota menor a ${(criticalPct / 10).toFixed(1)} (umbral crítico del curso). Requieren intervención urgente.`,
         students: failing.slice(0, 5).map((s) => ({ id: s.userId, name: s.displayName })),
         totalCount: failing.length,
       });
@@ -119,7 +124,7 @@ function SmartAlerts({
 
     // 3. Students without any grade (potential dropouts)
     const noGrade = loaded.filter(
-      (s) => s.currentPerformancePct == null || s.currentPerformancePct === 0
+      (s) => gradePctOf(s) == null || Number(gradePctOf(s)) === 0
     );
     if (noGrade.length > 0 && noGrade.length < loaded.length * 0.5) {
       out.push({
@@ -174,9 +179,9 @@ function SmartAlerts({
       });
     }
 
-    // 7. Positive: high performers
+    // 7. Positive: high performers (banda "destacado" fija, ≥ 8.5)
     const high = loaded.filter(
-      (s) => s.currentPerformancePct != null && s.currentPerformancePct >= 85
+      (s) => gradePctOf(s) != null && Number(gradePctOf(s)) >= 85
     );
     if (high.length > 0 && high.length >= loaded.length * 0.3) {
       out.push({
@@ -195,7 +200,7 @@ function SmartAlerts({
     out.sort((a, b) => (sevOrder[a.severity] ?? 99) - (sevOrder[b.severity] ?? 99));
 
     return out;
-  }, [studentRows, overview, contentKpis, backendAlerts]);
+  }, [studentRows, overview, contentKpis, backendAlerts, thresholds]);
 
   const [open, setOpen] = useState(false);
 

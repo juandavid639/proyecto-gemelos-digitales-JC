@@ -13,6 +13,13 @@ import {
   safeAvg,
   pickCriticalMacroFromGemelo,
   computeRiskFromPct,
+  DEFAULT_THRESHOLDS,
+  PASS_PCT,
+  gradePctOf,
+  riskOf,
+  isApprovedPct,
+  GRADE_BANDS,
+  countGradeBands,
   suggestRouteForStudent,
   contentRhythmStatus,
   docTypeFromUrl,
@@ -96,6 +103,78 @@ describe("computeRiskFromPct", () => {
     expect(computeRiskFromPct(null)).toBe("pending");
     expect(computeRiskFromPct(undefined)).toBe("pending");
     expect(computeRiskFromPct("x")).toBe("pending");
+  });
+  it("usa los umbrales del curso cuando se pasan", () => {
+    const thr = { critical: 60, watch: 80 };
+    expect(computeRiskFromPct(55, thr)).toBe("alto");
+    expect(computeRiskFromPct(60, thr)).toBe("medio");
+    expect(computeRiskFromPct(75, thr)).toBe("medio");
+    expect(computeRiskFromPct(80, thr)).toBe("bajo");
+  });
+  it("cae a los umbrales por defecto por clave cuando faltan", () => {
+    expect(computeRiskFromPct(45, { watch: 90 })).toBe("alto");
+    expect(computeRiskFromPct(85, { watch: 90 })).toBe("medio");
+    expect(computeRiskFromPct(40, { critical: 30 })).toBe("medio");
+    expect(computeRiskFromPct(65, null)).toBe("medio");
+    expect(DEFAULT_THRESHOLDS).toEqual({ critical: 50, watch: 70 });
+  });
+});
+
+describe("gradePctOf", () => {
+  it("prefiere la nota final calculada sobre el promedio de lo calificado", () => {
+    expect(gradePctOf({ finalGradePct: 82, currentPerformancePct: 40 })).toBe(82);
+    expect(gradePctOf({ finalGradePct: 0, currentPerformancePct: 40 })).toBe(0);
+  });
+  it("cae al promedio de lo calificado si no hay nota final", () => {
+    expect(gradePctOf({ finalGradePct: null, currentPerformancePct: 40 })).toBe(40);
+    expect(gradePctOf({ currentPerformancePct: 40 })).toBe(40);
+  });
+  it("devuelve null sin datos", () => {
+    expect(gradePctOf({})).toBeNull();
+    expect(gradePctOf(null)).toBeNull();
+  });
+});
+
+describe("riskOf", () => {
+  it("respeta el riesgo precalculado de la fila", () => {
+    expect(riskOf({ risk: "alto", finalGradePct: 95 })).toBe("alto");
+  });
+  it("lo calcula desde la nota y los umbrales si no viene", () => {
+    expect(riskOf({ finalGradePct: 65 }, { critical: 70, watch: 80 })).toBe("alto");
+    expect(riskOf({})).toBe("pending");
+  });
+});
+
+describe("countGradeBands", () => {
+  it("cuenta un 10.0 en la banda 9–10 (banda superior cerrada)", () => {
+    const counts = countGradeBands([{ finalGradePct: 100 }, { finalGradePct: 90 }, { finalGradePct: 89.9 }]);
+    expect(counts["9-10"]).toBe(2);
+    expect(counts["8-9"]).toBe(1);
+  });
+  it("usa la nota final antes que el promedio y omite filas sin nota", () => {
+    const counts = countGradeBands([
+      { finalGradePct: 45, currentPerformancePct: 95 },
+      { currentPerformancePct: 55 },
+      { finalGradePct: null, currentPerformancePct: null },
+    ]);
+    expect(counts.lt5).toBe(1);
+    expect(counts["5-6"]).toBe(1);
+    const total = GRADE_BANDS.reduce((a, b) => a + counts[b.key], 0);
+    expect(total).toBe(2);
+  });
+});
+
+describe("isApprovedPct", () => {
+  it("aprueba desde 6.0/10 (PASS_PCT = 60)", () => {
+    expect(PASS_PCT).toBe(60);
+    expect(isApprovedPct(60)).toBe(true);
+    expect(isApprovedPct(100)).toBe(true);
+    expect(isApprovedPct(59.9)).toBe(false);
+    expect(isApprovedPct(0)).toBe(false);
+  });
+  it("no aprueba sin nota", () => {
+    expect(isApprovedPct(null)).toBe(false);
+    expect(isApprovedPct(undefined)).toBe(false);
   });
 });
 
@@ -182,6 +261,15 @@ describe("suggestRouteForStudent", () => {
     const s = { risk: "bajo", currentPerformancePct: 90, coveragePct: 90 };
     expect(suggestRouteForStudent(s, thresholds).id).toBe("route_ok");
   });
+  it("usa la nota final (no el promedio) para la condición watch", () => {
+    const s = { risk: "bajo", finalGradePct: 85, currentPerformancePct: 60, coveragePct: 90 };
+    expect(suggestRouteForStudent(s, thresholds).id).toBe("route_ok");
+  });
+  it("calcula el riesgo desde la nota si la fila no lo trae", () => {
+    const s = { finalGradePct: 40, coveragePct: 90 };
+    expect(suggestRouteForStudent(s, thresholds).id).toBe("route_high_risk");
+    expect(suggestRouteForStudent({ finalGradePct: 40, coveragePct: 90 }).id).toBe("route_high_risk");
+  });
 });
 
 describe("detectCortePeriod", () => {
@@ -214,6 +302,13 @@ describe("detectCortePeriod", () => {
     expect(detectCortePeriod("C1 - Tareas")).toBeNull();
     expect(detectCortePeriod("Quizzes")).toBeNull();
     expect(detectCortePeriod(null)).toBeNull();
+  });
+  it("NO reconoce un cuarto corte (el backend solo maneja cortes 1-3)", () => {
+    expect(detectCortePeriod("Corte 4")).toBeNull();
+    expect(detectCortePeriod("Corte IV")).toBeNull();
+    expect(detectCortePeriod("Cuarto corte")).toBeNull();
+    expect(detectCortePeriod("Corte cuatro")).toBeNull();
+    expect(detectCortePeriod("C4")).toBeNull();
   });
 });
 

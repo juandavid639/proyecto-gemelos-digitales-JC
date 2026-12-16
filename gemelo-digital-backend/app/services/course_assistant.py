@@ -43,6 +43,7 @@ SYSTEM_PROMPT = """Eres el asistente del Visor de desempeño estudiantil de CESA
 
 Cómo leer los datos:
 - Los porcentajes de desempeño van de 0 a 100. La nota equivalente sobre 10 es el porcentaje dividido entre 10 (72% = 7.2).
+- La NOTA de cada estudiante es `notaFinalPct` (Calificación final calculada de Brightspace); `desempenoPct` es solo el promedio de lo ya calificado. Si `notaFinalPct` es null, usa `desempenoPct` y dilo. La nota mínima aprobatoria es 6.0 (60%). El campo `riesgo` ya viene calculado con los umbrales del curso.
 - Umbrales de riesgo: desempeño por debajo de `thresholds.critical` es riesgo alto (crítico); por debajo de `thresholds.watch` es riesgo medio (observación); por encima, sólido.
 - "Cobertura" es el porcentaje del peso evaluativo del curso que ya tiene nota.
 - `resumenDocente` describe la actividad del profesor: reporte de notas por corte (estado "publicado", "parcial", "pendiente" o "vencido_sin_reporte"), contenido publicado, actividades creadas y entregas sin calificar.
@@ -122,7 +123,6 @@ def _student_metrics_sync(org_unit_id: int) -> List[Dict[str, Any]]:
                 "itemsCalificados": r.graded_items_count,
                 "itemsTotales": r.total_items_count,
                 "vencidosSinEntregar": r.overdue_count,
-                "entregadosSinCalificar": r.pending_submitted_count,
                 "abiertos": r.open_count,
                 "riesgo": r.risk_level,
             }
@@ -188,6 +188,27 @@ def _risk_students(context: Dict[str, Any]) -> List[Dict[str, Any]]:
     return list(out.values())
 
 
+async def _with_final_grades(svc, ou: int, students: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Añade la nota final de Brightspace (la que ve el profesor en el
+    listado) y recalcula el riesgo con ella y los umbrales del curso."""
+    from app.services.risk_utils import risk_from_pct
+    from app.services.scale_utils import course_thresholds
+
+    thr = course_thresholds(ou)
+    try:
+        finals = await svc.final_grades_by_user(ou, [int(s["userId"]) for s in students if s.get("userId") is not None])
+    except Exception as e:  # noqa: BLE001 — opcional
+        logger.info("assistant ou=%s sin nota final: %s", ou, e)
+        finals = None
+    out = []
+    for s in students:
+        fg = (finals or {}).get(s.get("userId")) or {}
+        nota = None if fg.get("pct") is None else round(float(fg["pct"]), 1)
+        base = nota if nota is not None else s.get("desempenoPct")
+        out.append({**s, "notaFinalPct": nota, "riesgo": risk_from_pct(base, thr)})
+    return out
+
+
 async def _safe(coro, label: str, ou: int):
     try:
         return await coro
@@ -222,6 +243,8 @@ async def build_course_context(src, svc, ou: int, *, pseudonymize: bool = True, 
         _safe(asyncio.to_thread(_student_metrics_sync, ou_id), "las métricas por estudiante", ou_id),
     )
     info = info if isinstance(info, dict) else {}
+    if isinstance(students, list) and students:
+        students = await _with_final_grades(svc, ou_id, students)
     data = {
         "curso": {
             "orgUnitId": ou_id,

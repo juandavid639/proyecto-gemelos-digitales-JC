@@ -26,6 +26,7 @@ import {
   normStatus,
   computeRiskFromPct,
   suggestRouteForStudent,
+  DEFAULT_THRESHOLDS,
 } from "../utils/helpers";
 import { isStudentRole } from "../utils/roles";
 import { injectStyles } from "../styles/global";
@@ -250,9 +251,8 @@ function StudentAnnouncements({ onClose }) {
 
 /* ── Student Portal Page ── */
 
-// Umbrales fijos del portal del estudiante. A nivel de módulo para que su
-// identidad sea estable (antes se recreaba el objeto en cada render).
-const STUDENT_THRESHOLDS = { critical: 50, watch: 70 };
+// Umbrales del portal: los del curso que trae el gemelo (`thresholds`) y, si
+// no vienen, DEFAULT_THRESHOLDS (constante de módulo, identidad estable).
 
 export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allowOverviewPanel = true }) {
   useEffect(() => { injectStyles(); }, []);
@@ -473,8 +473,18 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
 
   // Derived data
   const summary = useMemo(() => studentData?.summary || {}, [studentData]);
-  const thresholds = STUDENT_THRESHOLDS;
-  const risk = computeRiskFromPct(summary?.currentPerformancePct);
+  const twinThresholds = studentData?.thresholds;
+  const thresholds = useMemo(
+    () => (twinThresholds ? { ...DEFAULT_THRESHOLDS, ...twinThresholds } : DEFAULT_THRESHOLDS),
+    [twinThresholds]
+  );
+  // La nota final calculada solo se muestra si Brightspace la publicó al
+  // estudiante (finalGradeReleased); si no, se usa el promedio de lo calificado.
+  const releasedFinalPct = summary?.finalGradeReleased === true && summary?.finalGradePct != null
+    ? summary.finalGradePct
+    : null;
+  const myGradePct = releasedFinalPct ?? summary?.currentPerformancePct ?? null;
+  const risk = computeRiskFromPct(myGradePct, thresholds);
   const macroUnits = (studentData?.macroUnits || studentData?.macro?.units || []).map((u) => ({
     code: u.code,
     pct: Number(u.pct || 0),
@@ -552,13 +562,14 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
   const route = useMemo(() => {
     return suggestRouteForStudent({
       risk,
+      finalGradePct: releasedFinalPct,
       currentPerformancePct: summary?.currentPerformancePct,
       coveragePct: summary?.coveragePct,
       mostCriticalMacro: macroUnits.length > 0
         ? macroUnits.slice().sort((a, b) => a.pct - b.pct)[0]
         : null,
-    }, STUDENT_THRESHOLDS);
-  }, [summary, risk, macroUnits]);
+    }, thresholds);
+  }, [summary, risk, macroUnits, releasedFinalPct, thresholds]);
 
   const outcomesMap = useMemo(() => {
     const sets = Array.isArray(learningOutcomesPayload?.outcomeSets) ? learningOutcomesPayload.outcomeSets : [];
@@ -855,18 +866,20 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
           {/* Mi nota — solo la nota general del curso (el desglose por corte se
               quitó: la estructura de cortes del gradebook varía entre cursos y
               en muchos saldría "sin calificar") */}
-          <Card title="📊 Mi nota actual" accent="brand" style={{ height: "100%" }}>
+          <Card title={releasedFinalPct != null ? "📊 Mi nota final" : "📊 Mi nota actual"} accent="brand" style={{ height: "100%" }}>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, height: "100%" }}>
               <CircularRing
-                pct={summary?.currentPerformancePct ?? 0}
+                pct={myGradePct ?? 0}
                 size={isMobile ? 96 : 112} stroke={11}
-                color={colorForPct(summary?.currentPerformancePct, thresholds)}
-                label={fmtGrade10FromPct(summary?.currentPerformancePct)}
+                color={colorForPct(myGradePct, thresholds)}
+                label={fmtGrade10FromPct(myGradePct)}
                 sublabel="/10" fontSize={isMobile ? 19 : 22}
               />
-              <SchemeGradeChip scheme={gradeScheme} pct={summary?.currentPerformancePct} />
+              <SchemeGradeChip scheme={gradeScheme} pct={myGradePct} />
               <div style={{ fontSize: 10, color: "var(--muted)", textAlign: "center" }}>
-                Escala 0–10 · se actualiza a medida que tus docentes califican
+                {releasedFinalPct != null
+                  ? "Calificación final del curso · escala 0–10"
+                  : "Promedio de lo calificado · escala 0–10 · se actualiza a medida que tus docentes califican"}
               </div>
             </div>
           </Card>

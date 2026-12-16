@@ -2,6 +2,15 @@ import React, { useMemo, useState } from "react";
 import { predictClassFailures, predictFinalGrade } from "../../utils/prediction";
 import { COLORS } from "../../utils/colors";
 
+// Etiqueta de la nota mostrada junto a la proyección: la nota final del curso
+// si existe; si no, el promedio de lo calificado.
+function currentGradeLabel(student) {
+  if (student?.finalGradePct != null) {
+    return `Nota final: ${(Number(student.finalGradePct) / 10).toFixed(1)}/10`;
+  }
+  return `Promedio calificado: ${student?.currentPerformancePct != null ? (Number(student.currentPerformancePct) / 10).toFixed(1) : "—"}/10`;
+}
+
 // Lista de estudiantes por categoría de proyección. Definida a nivel de módulo
 // (antes se recreaba en cada render del padre); recibe variant/onStudentClick por props.
 const StudentList = ({ list, color, bgColor, borderColor, label, icon, variant, onStudentClick }) => (
@@ -41,7 +50,7 @@ const StudentList = ({ list, color, bgColor, borderColor, label, icon, variant, 
                 {student.displayName}
               </div>
               <div style={{ fontSize: 10, color: "var(--muted)", marginTop: 2 }}>
-                Nota actual: {student.currentPerformancePct != null ? (student.currentPerformancePct / 10).toFixed(1) : "—"}/10
+                {currentGradeLabel(student)}
                 {" · "}Cobertura: {student.coveragePct != null ? `${student.coveragePct.toFixed(0)}%` : "—"}
                 {" · "}Confianza: {pred.confidence}%
               </div>

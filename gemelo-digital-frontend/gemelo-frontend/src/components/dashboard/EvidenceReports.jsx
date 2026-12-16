@@ -5,13 +5,15 @@ import { COLORS, colorForPct, withAlpha } from "../../utils/colors";
 import useDialogA11y from "../../hooks/useDialogA11y";
 import { sanitizeHtml } from "../../utils/sanitize";
 import StudentAvatar from "../ui/StudentAvatar";
+import { gradePctOf, PASS_PCT } from "../../utils/helpers";
 
 /**
  * EvidenceReports: generates random sample reports of student work.
  * Picks a random student from each band:
  *   - High performers (≥85%)
- *   - Mid performers (60-84%)
- *   - Low performers (<60%)
+ *   - Mid performers (PASS_PCT-84%)
+ *   - Low performers (<PASS_PCT, es decir < 6.0)
+ * La nota es la nota final del curso (o el promedio de lo calificado si no hay).
  *
  * For each, fetches the full gemelo (evidences) so the teacher can see
  * concrete examples of work submitted at each level.
@@ -58,13 +60,13 @@ export default function EvidenceReports({
   // Pick one random student per band
   const samples = useMemo(() => {
     const loaded = studentRows.filter(
-      (s) => !s.isLoading && s.currentPerformancePct != null
+      (s) => !s.isLoading && gradePctOf(s) != null
     );
     if (loaded.length === 0) return null;
 
-    const high = loaded.filter((s) => s.currentPerformancePct >= 85);
-    const mid = loaded.filter((s) => s.currentPerformancePct >= 60 && s.currentPerformancePct < 85);
-    const low = loaded.filter((s) => s.currentPerformancePct < 60);
+    const high = loaded.filter((s) => gradePctOf(s) >= 85);
+    const mid = loaded.filter((s) => gradePctOf(s) >= PASS_PCT && gradePctOf(s) < 85);
+    const low = loaded.filter((s) => gradePctOf(s) < PASS_PCT);
 
     const pickRandom = (arr) => arr.length === 0 ? null : arr[Math.floor(Math.random() * arr.length)];
 
@@ -141,7 +143,7 @@ export default function EvidenceReports({
 
     const detail = details[student.userId] || {};
     const evidences = detail.evidences || [];
-    const grade10 = (student.currentPerformancePct / 10).toFixed(1);
+    const grade10 = (Number(gradePctOf(student)) / 10).toFixed(1);
 
     return (
       <div style={{
@@ -361,7 +363,7 @@ export default function EvidenceReports({
           bgColor: "var(--brand-light)",
           borderColor: "var(--brand-light2, #D6E4FF)",
           icon: "📊",
-          description: "Estudiante con desempeño promedio (6.0 - 8.4/10)",
+          description: `Estudiante con desempeño promedio (${(PASS_PCT / 10).toFixed(1)} - 8.4/10)`,
           count: samples.counts.mid,
         })}
         {renderSample({
@@ -371,7 +373,7 @@ export default function EvidenceReports({
           bgColor: "var(--critical-bg)",
           borderColor: "var(--critical-border)",
           icon: "⚠️",
-          description: "Estudiante con desempeño bajo (< 6.0/10) — requiere atención",
+          description: `Estudiante con desempeño bajo (< ${(PASS_PCT / 10).toFixed(1)}/10) — requiere atención`,
           count: samples.counts.low,
         })}
       </div>

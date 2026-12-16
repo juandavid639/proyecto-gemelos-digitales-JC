@@ -35,6 +35,17 @@ export function StudentDrawerBody({
   // Valores derivados del detalle del estudiante (antes calculados en el padre;
   // solo los usa este Drawer).
   const drawerSummary = studentDetail?.summary || {};
+  // Nota del estudiante: la Calificación final calculada de Brightspace (del
+  // gemelo o, si aún no llega, de la fila de la lista); si el curso no la
+  // tiene, el promedio de lo calificado. El promedio se muestra aparte.
+  const drawerFinalPct = drawerSummary?.finalGradePct ?? selectedStudent?.finalGradePct ?? null;
+  const drawerAvgPct = drawerSummary?.currentPerformancePct ?? selectedStudent?.currentPerformancePct ?? null;
+  const drawerGradePct = drawerFinalPct ?? drawerAvgPct;
+  const drawerGradeLabel = drawerFinalPct != null ? "Nota final" : "Promedio calificado";
+  // Riesgo desde esa misma nota con los umbrales del curso (igual que la lista)
+  const drawerRisk = drawerGradePct != null
+    ? computeRiskFromPct(drawerGradePct, thresholds)
+    : (drawerSummary?.risk || selectedStudent?.risk || "pending");
   const drawerMacro = (studentDetail?.macroUnits || studentDetail?.macro?.units || []).map((u) => ({
     code: u.code,
     pct: Number(u.pct || 0),
@@ -131,16 +142,21 @@ export function StudentDrawerBody({
             {/* Nota ring */}
             <div style={{ flex: "1 1 140px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px 10px", background: "var(--bg)", borderRadius: 16, border: "1px solid var(--border)", gap: 6 }}>
               <CircularRing
-                pct={drawerSummary?.currentPerformancePct ?? 0}
+                pct={drawerGradePct ?? 0}
                 size={88}
                 stroke={8}
-                color={colorForPct(drawerSummary?.currentPerformancePct, thresholds)}
-                label={fmtGrade10FromPct(drawerSummary?.currentPerformancePct)}
+                color={colorForPct(drawerGradePct, thresholds)}
+                label={fmtGrade10FromPct(drawerGradePct)}
                 sublabel="/10"
                 fontSize={20}
               />
-              <div style={{ fontSize: 10, fontWeight: 800, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em", textAlign: "center" }}>Nota actual</div>
-              <SchemeGradeChip scheme={gradeScheme} pct={drawerSummary?.currentPerformancePct} />
+              <div style={{ fontSize: 10, fontWeight: 800, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em", textAlign: "center" }}>{drawerGradeLabel}</div>
+              {drawerFinalPct != null && drawerAvgPct != null && (
+                <div style={{ fontSize: 10, color: "var(--muted)", textAlign: "center" }}>
+                  Prom. calificado <span style={{ fontFamily: "var(--font-mono)", fontWeight: 800, color: "var(--text)" }}>{fmtGrade10FromPct(drawerAvgPct)}</span>
+                </div>
+              )}
+              <SchemeGradeChip scheme={gradeScheme} pct={drawerGradePct} />
             </div>
             {/* Cobertura ring */}
             <div style={{ flex: "1 1 140px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "16px 10px", background: "var(--bg)", borderRadius: 16, border: "1px solid var(--border)", gap: 6 }}>
@@ -159,7 +175,7 @@ export function StudentDrawerBody({
             <div style={{ flex: "2 1 180px", display: "flex", flexDirection: "column", justifyContent: "center", padding: "16px 14px", background: "var(--bg)", borderRadius: 16, border: "1px solid var(--border)", gap: 8 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span style={{ fontSize: 10, fontWeight: 800, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.08em" }}>Estado de riesgo</span>
-                <StatusBadge status={drawerSummary?.risk || selectedStudent?.risk || "pending"} />
+                <StatusBadge status={drawerRisk} />
               </div>
               {drawerPendingUngradedPct > 0 && (
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderRadius: 8, background: "var(--watch-bg)", border: "1px solid var(--watch-border)" }}>
@@ -292,7 +308,7 @@ export function StudentDrawerBody({
               {drawerProjection && <ProjectionBlock projection={drawerProjection} thresholds={thresholds} />}
 
               {selectedStudent?.route && (
-                <Card title={selectedStudent.route.title} right={<StatusBadge status={computeRiskFromPct(selectedStudent?.currentPerformancePct)} />}>
+                <Card title={selectedStudent.route.title} right={<StatusBadge status={drawerRisk} />}>
                   <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 10 }}>{selectedStudent.route.summary}</div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {(selectedStudent.route.actions || []).map((a, i) => (

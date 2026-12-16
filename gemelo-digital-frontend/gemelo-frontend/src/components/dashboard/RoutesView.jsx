@@ -1,6 +1,6 @@
 import React from "react";
 import { colorForPct, withAlpha } from "../../utils/colors";
-import { fmtPct, fmtGrade10FromPct } from "../../utils/helpers";
+import { fmtPct, fmtGrade10FromPct, gradePctOf } from "../../utils/helpers";
 
 const ROUTE_DEFS = {
   route_coverage: {
@@ -192,7 +192,7 @@ export default function RoutesView({ studentRows, courseInfo, thresholds, onSele
                           {s.route?.summary && <div style={{ fontSize: 10, color: "var(--muted)" }}>{s.route.summary}</div>}
                         </div>
                         <div style={{ flexShrink: 0, textAlign: "right" }}>
-                          <div style={{ fontSize: 13, fontWeight: 900, fontFamily: "var(--font-mono)", color: colorForPct(s.currentPerformancePct, thresholds) }}>{fmtGrade10FromPct(s.currentPerformancePct)}</div>
+                          <div style={{ fontSize: 13, fontWeight: 900, fontFamily: "var(--font-mono)", color: colorForPct(gradePctOf(s), thresholds) }}>{fmtGrade10FromPct(gradePctOf(s))}</div>
                           <div style={{ fontSize: 9, color: "var(--muted)" }}>{fmtPct(s.coveragePct)}</div>
                         </div>
                         <span aria-hidden="true" style={{ color: "var(--muted)", fontSize: 12 }}>→</span>

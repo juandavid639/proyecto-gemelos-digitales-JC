@@ -6,7 +6,7 @@ import ContextualTip from "../../components/ui/ContextualTip";
 import ErrorBoundary from "../../components/ui/ErrorBoundary";
 import LastUpdated from "../../components/ui/LastUpdated";
 import SmartAlerts from "../../components/dashboard/SmartAlerts";
-import { computeRiskFromPct, contentTypeLabel, fmtGrade10FromPct, fmtPct } from "../../utils/helpers";
+import { DEFAULT_THRESHOLDS, contentTypeLabel, fmtGrade10FromPct, fmtPct } from "../../utils/helpers";
 import { CONTENT_TYPE_ICONS, SHOW_CONTENT_RHYTHM, fmtLastAccess } from "./utils";
 import { Card, CircularRing, CoverageBars, Divider, InfoTooltip, ProgressBar, StatusBadge } from "./primitives";
 import { GradeDistributionCard } from "./panels";
@@ -80,6 +80,9 @@ export function DashboardTab({
   totalPendingGrading,
   totalStudents,
 }) {
+  // Umbrales del curso en escala 0-10 para los textos de ayuda
+  const crit10 = fmtGrade10FromPct(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical);
+  const watch10 = fmtGrade10FromPct(thresholds?.watch ?? DEFAULT_THRESHOLDS.watch);
   return (
     <>
 
@@ -385,7 +388,7 @@ export function DashboardTab({
 
         {/* ── Riesgo académico ── */}
         <div style={{ order: 1, display: "flex" }}>
-          <Card style={{ flex: 1 }} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>⚠️ Riesgo académico <InfoTooltip text="Distribución de los estudiantes según su calificación actual: Alto (<5.0), Medio (5.0–7.0), Bajo (≥7.0). Se calcula solo con calificaciones reales publicadas, sin contar las columnas de corte." /></span>} accent="pending">
+          <Card style={{ flex: 1 }} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>⚠️ Riesgo académico <InfoTooltip text={`Distribución de los estudiantes según su nota final (o el promedio de lo calificado si el curso no tiene nota final): Alto (<${crit10}), Medio (${crit10}–${watch10}), Bajo (≥${watch10}), con los umbrales del curso. Se calcula solo con calificaciones reales publicadas, sin contar las columnas de corte.`} /></span>} accent="pending">
             {/* Dona (CircularRing), mismo tipo de gráfico que "Calificación promedio" */}
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "4px 0 6px" }}>
               <CircularRing
@@ -447,7 +450,7 @@ export function DashboardTab({
         <div ref={priorityRef} style={{ order: 4, display: "flex" }}>
         <Card
           style={{ flex: 1 }}
-          title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>🚨 Estudiantes prioritarios <InfoTooltip text="Estudiantes con calificación crítica (<5) o con asignaciones vencidas que NO entregaron. Si además llevan más de 7 días sin ingresar, se muestra la alerta — pero la inactividad por sí sola no los incluye aquí (esa vista completa está en Accesos al curso). Lo que ya entregaron y falta calificar está en Evaluación y Feedback." /></span>} accent="critical"
+          title={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>🚨 Estudiantes prioritarios <InfoTooltip text={`Estudiantes con calificación crítica (<${crit10}) o con asignaciones vencidas que NO entregaron. Si además llevan más de 7 días sin ingresar, se muestra la alerta — pero la inactividad por sí sola no los incluye aquí (esa vista completa está en Accesos al curso). Lo que ya entregaron y falta calificar está en Evaluación y Feedback.`} /></span>} accent="critical"
           right={
             assignmentRiskData.length > 0
               ? <span className="tag" style={{ background: "var(--critical-bg)", color: "var(--critical-fg)" }}>Requieren atención</span>
@@ -462,15 +465,15 @@ export function DashboardTab({
           ) : assignmentRiskData.length > 0 ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 11, color: "var(--muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
-                Calificación &lt;5 · vencidas sin entrega
+                Calificación &lt;{crit10} · vencidas sin entrega
               </div>
               <div style={{ overflowY: "auto", maxHeight: 300, paddingRight: 2, display: "flex", flexDirection: "column", gap: 6 }}>
               {assignmentRiskData.map((item) => {
                 const covColor = colorForPct(item.coveragePct, thresholds);
                 const hasOverdue = item.hasOverdue;
                 const hasLowGrade = item.isLowGrade;
-                const grade10 = item.currentPerformancePct != null ? (item.currentPerformancePct / 10).toFixed(1) : null;
-                const gradeColor = item.currentPerformancePct != null ? colorForPct(item.currentPerformancePct, thresholds) : COLORS.pending;
+                const grade10 = item.gradePct != null ? (item.gradePct / 10).toFixed(1) : null;
+                const gradeColor = item.gradePct != null ? colorForPct(item.gradePct, thresholds) : COLORS.pending;
                 const borderColor = hasLowGrade ? "var(--critical-border)" : hasOverdue ? "var(--watch-border)" : "var(--border)";
                 const bgColor = hasLowGrade ? "var(--critical-bg)" : hasOverdue ? "var(--watch-bg)" : "var(--card)";
 
@@ -524,7 +527,7 @@ export function DashboardTab({
                           )}
                         </div>
                       </div>
-                      <StatusBadge status={computeRiskFromPct(item.currentPerformancePct)} />
+                      <StatusBadge status={item.risk} />
                     </div>
 
                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1023,6 +1026,7 @@ export function DashboardTab({
             overview={overview}
             courseInfo={courseInfo}
             contentKpis={contentKpis}
+            thresholds={thresholds}
             backendAlerts={overview?.alerts}
             onStudentClick={selectStudentById}
           />
@@ -1045,6 +1049,7 @@ export function DashboardTab({
               courseInfo={courseInfo}
               raDashboard={raDashboard}
               contentKpis={contentKpis}
+              thresholds={thresholds}
             />
           </ErrorBoundary>
         </Card>

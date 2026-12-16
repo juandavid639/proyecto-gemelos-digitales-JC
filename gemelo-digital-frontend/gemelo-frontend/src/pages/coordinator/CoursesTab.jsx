@@ -3,6 +3,7 @@ import { CorteChips } from "./CorteChip";
 import { ExportCsvButton, RiskDistributionBar } from "./parts";
 import { thStyle, tdStyle, selectStyle, linkButtonStyle } from "./styles";
 import { courseMetrics, extractCategory, extractSemester, formatSemester } from "./coordinatorUtils";
+import { DEFAULT_THRESHOLDS } from "../../utils/helpers";
 
 const SORTS = [
   { value: "riesgo", label: "Mayor % en riesgo" },
@@ -14,8 +15,8 @@ const SORTS = [
 
 function pctColor(pct) {
   if (pct == null) return "var(--muted)";
-  if (pct < 50) return "var(--critical)";
-  if (pct < 70) return "var(--watch)";
+  if (pct < DEFAULT_THRESHOLDS.critical) return "var(--critical)";
+  if (pct < DEFAULT_THRESHOLDS.watch) return "var(--watch)";
   return "var(--ok)";
 }
 

@@ -155,10 +155,8 @@ def _build_course_overview_from_db_sync(orgUnitId: int) -> dict:
 
         students_count = len(rows)
 
-        thresholds = {
-            "critical": 50,
-            "watch": 70,
-        }
+        from app.services.scale_utils import course_thresholds
+        thresholds = course_thresholds(orgUnitId)
 
         if students_count == 0:
             return {

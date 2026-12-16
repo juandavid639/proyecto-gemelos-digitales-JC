@@ -3,15 +3,14 @@
  * course / student data. No external libraries required.
  */
 import { COLORS } from "./colors";
-import { computeRiskFromPct } from "./helpers";
+import { gradePctOf, riskOf } from "./helpers";
 import { APP_VERSION } from "../version";
 
 /**
- * Map a percentage to a status color (critical/watch/ok/pending).
- * Centralizes the same thresholds used in computeRiskFromPct.
+ * Color de estado (critical/watch/ok/pending) a partir del nivel de riesgo
+ * ("alto" | "medio" | "bajo" | "pending"), el mismo que muestra la fila.
  */
-function colorForRiskPct(pct) {
-  const r = computeRiskFromPct(pct);
+function colorForRisk(r) {
   if (r === "alto") return COLORS.critical;
   if (r === "medio") return COLORS.watch;
   if (r === "bajo") return COLORS.ok;
@@ -172,7 +171,9 @@ export function exportStudentsCsv(studentRows, courseInfo, options = {}) {
  * Open a new window with a printable HTML report of the full course
  * (header + stats + students table). User can use browser print dialog.
  */
-export function exportCourseReport(studentRows, courseInfo, overview) {
+// `thresholds` (opcional): umbrales del curso; si no llega, se usa el riesgo
+// ya calculado en cada fila (s.risk).
+export function exportCourseReport(studentRows, courseInfo, overview, thresholds) {
   const rows = Array.isArray(studentRows) ? studentRows : [];
   const today = new Date().toLocaleString("es-CO");
   const courseName = courseInfo?.Name || "Curso";
@@ -182,14 +183,18 @@ export function exportCourseReport(studentRows, courseInfo, overview) {
 
   const riskCounts = { alto: 0, medio: 0, bajo: 0, pending: 0 };
   for (const s of rows) {
-    riskCounts[computeRiskFromPct(s.currentPerformancePct)]++;
+    const r = riskOf(s, thresholds);
+    if (r in riskCounts) riskCounts[r]++;
   }
 
   const rowsHtml = rows.map((s) => {
-    const grade = s.currentPerformancePct != null ? (s.currentPerformancePct / 10).toFixed(1) : "—";
+    // Nota final (o promedio de lo calificado si el curso no tiene nota final)
+    const gradePct = gradePctOf(s);
+    const grade = gradePct != null ? (Number(gradePct) / 10).toFixed(1) : "—";
     const cov = s.coveragePct != null ? s.coveragePct.toFixed(1) + "%" : "—";
+    const riskLevel = riskOf(s, thresholds);
     const risk = s.risk || "—";
-    const color = colorForRiskPct(s.currentPerformancePct);
+    const color = colorForRisk(riskLevel);
     return `<tr>
       <td style="font-family:monospace;color:#5A6580">${s.userId}</td>
       <td>${escapeHtml(s.displayName || "")}</td>
@@ -273,7 +278,7 @@ export function exportCourseReport(studentRows, courseInfo, overview) {
   <table>
     <thead>
       <tr>
-        <th>ID</th><th>Nombre</th><th style="text-align:right">Nota</th><th style="text-align:right">Cobertura</th><th style="text-align:center">Riesgo</th><th>Ruta</th>
+        <th>ID</th><th>Nombre</th><th style="text-align:right">Nota final</th><th style="text-align:right">Cobertura</th><th style="text-align:center">Riesgo</th><th>Ruta</th>
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>

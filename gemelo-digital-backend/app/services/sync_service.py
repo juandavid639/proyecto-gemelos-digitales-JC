@@ -16,6 +16,7 @@ from app.services.sync_tracking_service import SyncTrackingService
 #|------------- Import gemelo service -----------------|
 from app.services.gemelo_service import GemeloService
 from app.services.risk_utils import risk_from_pct
+from app.services.scale_utils import course_config, course_thresholds
 
 #|------------- Helpers de rol / classlist (mismos que usa la lista de estudiantes) -----------|
 from app.services.role_utils import (
@@ -676,6 +677,7 @@ class SyncService:
                 student_ids=student_ids,
             ),
         )
+        thresholds = course_thresholds(orgUnitId)
 
         # La persistencia usa SQLAlchemy síncrono: se ejecuta en un hilo
         # para no bloquear el event loop mientras habla con Postgres.
@@ -710,7 +712,7 @@ class SyncService:
                         "overdue_count": int(_first(summary, "overdueCount", "overdueUnscoredCount") or 0),
                         "pending_submitted_count": int(summary.get("pendingSubmittedCount") or 0),
                         "open_count": int(_first(summary, "openCount", "pendingUngradedCount") or 0),
-                        "risk_level": risk_from_pct(summary.get("currentPerformancePct")),
+                        "risk_level": risk_from_pct(summary.get("currentPerformancePct"), thresholds),
                         "updated_at": datetime.utcnow(),
                     }
 
@@ -776,10 +778,13 @@ class SyncService:
         return await asyncio.to_thread(_persist)
             
     async def compute_students_gradebook_metrics_for_sync(self, orgUnitId: int, student_ids: list[int]) -> Dict[int, Any]:
+        # Con la configuración del curso (gradingPolicy include/exclude),
+        # igual que el listado en vivo: antes los snapshots usaban otro set
+        # de ítems y el promedio del curso no cuadraba con el listado.
         return await self.gemelo.compute_students_gradebook_metrics(
             orgUnitId=orgUnitId,
             student_ids=student_ids,
-            course_cfg=None,
+            course_cfg=course_config(orgUnitId),
             )        
       
       

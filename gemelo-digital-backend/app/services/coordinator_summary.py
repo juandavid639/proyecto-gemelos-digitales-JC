@@ -712,7 +712,9 @@ async def _sec_final_grade(src, ou: int, shared: _Shared, now: datetime):
         # La lista puede venir vacía cuando el curso publica la final ajustada
         # (o no la publica): se pide la CALCULADA de cada estudiante.
         rows = await _final_calculated_per_student(src, ou, student_ids)
-    return summarize_final_grades(rows, student_ids)
+    from app.services.scale_utils import course_thresholds
+    thr = course_thresholds(ou)
+    return summarize_final_grades(rows, student_ids, critical=thr["critical"], watch=thr["watch"])
 
 
 async def _final_calculated_per_student(src, ou: int, student_ids: set) -> List[Dict[str, Any]]:

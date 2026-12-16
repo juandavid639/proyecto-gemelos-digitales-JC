@@ -5,6 +5,7 @@
  *
  * Also supports best/worst case scenarios.
  */
+import { PASS_PCT } from "./helpers";
 
 export function predictFinalGrade(student) {
   if (!student) return null;
@@ -38,11 +39,11 @@ export function predictFinalGrade(student) {
   // Confidence = coverage (more data = higher confidence)
   const confidence = Math.min(100, coveragePct);
 
-  // Will pass? (>= 60% = 6.0 / 10)
+  // ¿Aprobará? (>= PASS_PCT = 6.0 / 10, nota mínima aprobatoria de CESA)
   const expectedGrade10 = expected / 10;
-  const willPass = expected >= 60;
+  const willPass = expected >= PASS_PCT;
   const willFail = expected < 50;
-  const borderline = expected >= 50 && expected < 60;
+  const borderline = expected >= 50 && expected < PASS_PCT;
 
   return {
     expectedPct: Math.round(expected * 10) / 10,

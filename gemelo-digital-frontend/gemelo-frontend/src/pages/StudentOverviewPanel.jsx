@@ -3,7 +3,7 @@ import useDialogA11y from "../hooks/useDialogA11y";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from "recharts";
 import { apiGet, apiGetCached, mapLimit } from "../utils/api";
 import { COLORS, colorForPct } from "../utils/colors";
-import { computeRiskFromPct, fmtPct, fmtGrade10FromPct } from "../utils/helpers";
+import { computeRiskFromPct, fmtPct, fmtGrade10FromPct, DEFAULT_THRESHOLDS } from "../utils/helpers";
 import { injectStyles } from "../styles/global";
 import Skeleton, { SkeletonList } from "../components/ui/Skeleton";
 import { downloadCsv } from "../utils/export";
@@ -97,13 +97,23 @@ export default function StudentOverviewPanel({ userId, period, onClose }) {
           const data = await apiGetCached(`/gemelo/course/${courseId}/student/${userId}`);
           if (!alive) return;
           const summary = data?.summary || {};
+          // Nota final solo si Brightspace la publicó al estudiante; si no, el
+          // promedio de lo calificado. Umbrales del curso si el gemelo los trae.
+          const releasedFinal = summary.finalGradeReleased === true && summary.finalGradePct != null
+            ? summary.finalGradePct
+            : null;
+          const grade = releasedFinal ?? summary.currentPerformancePct ?? null;
+          const thresholds = data?.thresholds
+            ? { ...DEFAULT_THRESHOLDS, ...data.thresholds }
+            : DEFAULT_THRESHOLDS;
           setCourseMetrics((prev) => ({
             ...prev,
             [courseId]: {
               loaded: true,
-              grade: summary.currentPerformancePct,
+              grade,
+              thresholds,
               coverage: summary.coveragePct,
-              risk: computeRiskFromPct(summary.currentPerformancePct),
+              risk: computeRiskFromPct(grade, thresholds),
               pendingCount: summary.pendingUngradedCount || 0,
               overdueCount: summary.overdueUnscoredCount || 0,
               gradedCount: summary.gradedItemsCount || 0,
@@ -133,6 +143,7 @@ export default function StudentOverviewPanel({ userId, period, onClose }) {
         ...c,
         courseId: id,
         grade: m.grade ?? null,
+        thresholds: m.thresholds ?? DEFAULT_THRESHOLDS,
         coverage: m.coverage ?? null,
         risk: m.risk ?? "pending",
         pendingCount: m.pendingCount ?? 0,
@@ -558,7 +569,7 @@ export default function StudentOverviewPanel({ userId, period, onClose }) {
                             ) : (
                               <span style={{
                                 fontFamily: "var(--font-mono)", fontSize: 15, fontWeight: 900,
-                                color: c.grade != null ? colorForPct(c.grade) : "var(--muted)",
+                                color: c.grade != null ? colorForPct(c.grade, c.thresholds) : "var(--muted)",
                               }}>
                                 {c.grade != null ? fmtGrade10FromPct(c.grade) : "—"}
                               </span>

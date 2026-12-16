@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { apiGetCached, invalidateApiCache } from "../../../utils/api";
-import { computeRiskFromPct, suggestRouteForStudent } from "../../../utils/helpers";
+import { computeRiskFromPct, gradePctOf, suggestRouteForStudent } from "../../../utils/helpers";
 
 /**
  * Carga principal del tablero: overview del curso, estudiantes (con resumen),
@@ -127,6 +127,7 @@ export function useCourseOverviewLoader({
             finalGradePct: null,
             finalGradeReleased: false,
             currentPerformancePct: null,
+            gradePct: null,
             coveragePct: null,
             coverageCountText: null,
             gradedItemsCount: null,
@@ -143,11 +144,11 @@ export function useCourseOverviewLoader({
         setLoading(false);
 
         // hasInlineSummary: detecta si el backend devolvió métricas reales con datos de nota.
-        // Requisito: al menos un estudiante tiene currentPerformancePct o coveragePct real.
+        // Requisito: al menos un estudiante tiene finalGradePct, currentPerformancePct o coveragePct real.
         // Si el batch endpoint retornó todos nulos (falla silenciosa), caemos al mapLimit.
         const _hasMeaningfulData = studentItems.some((s) => {
           const sum = s.summary ?? s.gradebook ?? {};
-          return sum?.currentPerformancePct != null || sum?.coveragePct != null;
+          return sum?.finalGradePct != null || sum?.currentPerformancePct != null || sum?.coveragePct != null;
         });
         // También consideramos válido si hay estructura de items (totalItemsCount > 0)
         // para al menos un estudiante — aunque no tenga nota aún
@@ -173,8 +174,10 @@ export function useCourseOverviewLoader({
               roleName: s.roleName ?? "—",
               isLoading: false,
               // Riesgo desde la Calificación final calculada de Brightspace; si el
-              // curso no la tiene, desde el promedio de lo calificado (nunca de RA).
-              risk: computeRiskFromPct(sum?.finalGradePct ?? sum?.currentPerformancePct ?? null),
+              // curso no la tiene, desde el promedio de lo calificado (nunca de RA),
+              // con los umbrales del curso.
+              risk: computeRiskFromPct(gradePctOf(sum), thr),
+              gradePct: gradePctOf(sum),
               globalPct: sum?.globalPct ?? null,
               finalGradePct: sum?.finalGradePct ?? null,
               finalGradeReleased: Boolean(sum?.finalGradeReleased),
@@ -231,11 +234,12 @@ export function useCourseOverviewLoader({
                 const merged = {
                   ...row,
                   currentPerformancePct: perf,
+                  gradePct: row.finalGradePct ?? perf,
                   coveragePct: row.coveragePct ?? ar.coveragePct ?? null,
-                  risk: computeRiskFromPct(row.finalGradePct ?? perf),
-                  notSubmittedWeightPct: Number(ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
-                  overdueWeightPct:      Number(ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
-                  pendingSubmittedWeightPct: Number(ar.pendingUngradedWeightPct ?? ar.pendingSubmittedWeightPct ?? 0),
+                  risk: computeRiskFromPct(row.finalGradePct ?? perf, thr),
+                  notSubmittedWeightPct: Number(row.notSubmittedWeightPct ?? ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
+                  overdueWeightPct:      Number(row.overdueWeightPct ?? ar.overdueUnscoredWeightPct ?? ar.notSubmittedWeightPct ?? 0),
+                  pendingSubmittedWeightPct: Number(row.pendingSubmittedWeightPct ?? ar.pendingUngradedWeightPct ?? ar.pendingSubmittedWeightPct ?? 0),
                   // mostCriticalMacro: preferir el del estudiante en riesgo, luego el mapa global
                   mostCriticalMacro: ar.mostCriticalMacro ?? ownMacro ?? row.mostCriticalMacro ?? null,
                 };
@@ -260,12 +264,15 @@ export function useCourseOverviewLoader({
             const ar = atRiskMap2[row.userId];
             const ownMacro2 = macroMap2[row.userId] ?? macroMap2[String(row.userId)] ?? null;
             const perf = ar?.currentPerformancePct ?? null;
+            const finalPct = ar?.finalGradePct ?? row.finalGradePct ?? null;
             const merged = {
               ...row,
               isLoading: false,
+              finalGradePct: finalPct,
               currentPerformancePct: perf,
+              gradePct: finalPct ?? perf,
               coveragePct: ar?.coveragePct ?? row.coveragePct,
-              risk: computeRiskFromPct(perf),
+              risk: computeRiskFromPct(finalPct ?? perf, thr),
               notSubmittedWeightPct: Number(ar?.overdueUnscoredWeightPct ?? ar?.notSubmittedWeightPct ?? 0),
               overdueWeightPct:      Number(ar?.overdueUnscoredWeightPct ?? ar?.notSubmittedWeightPct ?? 0),
               pendingSubmittedWeightPct: Number(ar?.pendingUngradedWeightPct ?? ar?.pendingSubmittedWeightPct ?? 0),

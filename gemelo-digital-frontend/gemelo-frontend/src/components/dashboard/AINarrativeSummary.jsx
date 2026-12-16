@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { computeRiskFromPct, fmtPct } from "../../utils/helpers";
+import { fmtPct, gradePctOf, riskOf } from "../../utils/helpers";
 import { elSpeak, elStop } from "../../utils/speech";
 import { apiGet } from "../../utils/api";
 import { fmtRelative } from "../../pages/coordinator/coordinatorUtils";
@@ -15,7 +15,8 @@ const POLL_MAX_TRIES = 45;     // ~3 min
  * calculado en el navegador. Se puede escuchar con el TTS existente.
  */
 // Nota: el padre también pasa `overview`, pero el resumen ya no lo usa.
-function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = null, raDashboard = null, contentKpis = null }) {
+// `thresholds`: umbrales del curso; si no llegan, se usa el riesgo ya calculado en cada fila.
+function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = null, raDashboard = null, contentKpis = null, thresholds = null }) {
   // Resumen de la IA: {status: "idle"|"ok"|"error", content, generatedAt, updating}.
   // El servidor lo genera en segundo plano: mientras responde "generating" se
   // vuelve a consultar cada POLL_MS (mostrando el resumen anterior si existe).
@@ -56,17 +57,18 @@ function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = n
     if (loaded.length === 0) return null;
 
     const courseName = courseInfo?.Name || "este curso";
-    const withGrade = loaded.filter((s) => s.currentPerformancePct != null);
+    // Nota de cada estudiante: nota final ?? promedio de lo calificado
+    const withGrade = loaded.filter((s) => gradePctOf(s) != null);
     const avgGrade = withGrade.length > 0
-      ? (withGrade.reduce((a, s) => a + s.currentPerformancePct, 0) / withGrade.length)
+      ? (withGrade.reduce((a, s) => a + Number(gradePctOf(s)), 0) / withGrade.length)
       : null;
     const avg10 = avgGrade != null ? (avgGrade / 10).toFixed(1) : "—";
 
     const risky = {
-      alto: loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "alto"),
-      medio: loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "medio"),
-      bajo: loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "bajo"),
-      pending: loaded.filter((s) => s.currentPerformancePct == null),
+      alto: loaded.filter((s) => riskOf(s, thresholds) === "alto"),
+      medio: loaded.filter((s) => riskOf(s, thresholds) === "medio"),
+      bajo: loaded.filter((s) => riskOf(s, thresholds) === "bajo"),
+      pending: loaded.filter((s) => gradePctOf(s) == null),
     };
 
     const overdue = loaded.filter((s) => (s.notSubmittedWeightPct ?? 0) > 10);
@@ -119,7 +121,7 @@ function AINarrativeSummary({ orgUnitId = null, studentRows = [], courseInfo = n
     }
 
     return parts.join(" ");
-  }, [studentRows, courseInfo, raDashboard, contentKpis]);
+  }, [studentRows, courseInfo, raDashboard, contentKpis, thresholds]);
 
   const handleSpeak = () => {
     // Si ya esta sonando, este clic la detiene.

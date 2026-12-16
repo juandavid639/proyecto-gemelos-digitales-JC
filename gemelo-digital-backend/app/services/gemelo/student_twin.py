@@ -992,6 +992,18 @@ class StudentTwinMixin:
         graded_items_count = int(gradebook_block.get("gradedItemsCount") or 0)
         total_items_count = int(gradebook_block.get("totalItemsCount") or 0)
 
+        # Calificación final calculada de Brightspace (la "Nota final" del
+        # listado). El estudiante solo la ve si ya está publicada.
+        final_grade: Dict[str, Any] = {}
+        try:
+            finals = await self.final_grades_by_user(orgUnitId, [int(userId)])
+            final_grade = (finals or {}).get(int(userId)) or {}
+        except Exception as e:  # noqa: BLE001 — opcional
+            logger.debug("final grade ou=%s user=%s no disponible: %s", orgUnitId, userId, e)
+        if not is_teacher and not final_grade.get("released"):
+            final_grade = {}
+        final_pct = final_grade.get("pct")
+
         return {
             "orgUnitId": orgUnitId,
             "userId": userId,
@@ -1006,7 +1018,10 @@ class StudentTwinMixin:
             },
             "access": role_ctx,
             "capabilities": capabilities,
+            "thresholds": thresholds,
             "summary": {
+                "finalGradePct": None if final_pct is None else round(float(final_pct), 1),
+                "finalGradeReleased": bool(final_grade.get("released")),
                 "globalPct": globalPct,
                 "risk": risk,
                 "coveragePct": (

@@ -110,17 +110,78 @@ export function pickCriticalMacroFromGemelo(g) {
   return copy[0];
 }
 
-export function computeRiskFromPct(pct) {
-  if (pct == null || Number.isNaN(Number(pct))) return "pending";
+// Umbrales de riesgo por defecto (en %), cuando el curso no tiene configuración.
+export const DEFAULT_THRESHOLDS = { critical: 50, watch: 70 };
+
+// Nota mínima aprobatoria en CESA: 6.0/10 = 60 %.
+export const PASS_PCT = 60;
+
+// "La nota" del estudiante: la calificación final calculada de Brightspace
+// (finalGradePct) y, si el curso no la tiene configurada, el promedio de lo
+// calificado (currentPerformancePct). Devuelve null si no hay ninguna.
+export function gradePctOf(s) {
+  return s?.finalGradePct ?? s?.currentPerformancePct ?? null;
+}
+
+// Lee un umbral numérico; si falta o no es válido usa el valor por defecto.
+function thresholdValue(thresholds, key) {
+  const v = thresholds?.[key];
+  return v != null && Number.isFinite(Number(v)) ? Number(v) : DEFAULT_THRESHOLDS[key];
+}
+
+export function computeRiskFromPct(pct, thresholds = DEFAULT_THRESHOLDS) {
+  if (pct == null || pct === "" || Number.isNaN(Number(pct))) return "pending";
   const p = Number(pct);
-  if (p < 50) return "alto";
-  if (p < 70) return "medio";
+  if (p < thresholdValue(thresholds, "critical")) return "alto";
+  if (p < thresholdValue(thresholds, "watch")) return "medio";
   return "bajo";
 }
 
-export function suggestRouteForStudent(s, thresholds) {
-  const risk = String(s?.risk || "").toLowerCase();
-  const perf = s?.currentPerformancePct != null ? Number(s.currentPerformancePct) : null;
+// Riesgo de una fila/gemelo: usa el riesgo ya calculado (s.risk) si existe;
+// si no, lo calcula a partir de la nota (gradePctOf) con los umbrales dados.
+export function riskOf(s, thresholds = DEFAULT_THRESHOLDS) {
+  const r = String(s?.risk || "").toLowerCase();
+  if (r === "alto" || r === "medio" || r === "bajo" || r === "pending") return r;
+  return computeRiskFromPct(gradePctOf(s), thresholds);
+}
+
+// ¿La nota (en %) alcanza el mínimo aprobatorio (PASS_PCT)?
+export function isApprovedPct(pct) {
+  return pct != null && pct !== "" && Number.isFinite(Number(pct)) && Number(pct) >= PASS_PCT;
+}
+
+// Bandas (en escala 0-10) del histograma "Distribución de calificaciones".
+// La banda superior es cerrada: un 10.0 cuenta en "9–10".
+export const GRADE_BANDS = [
+  { key: "9-10", label: "9–10", min: 9, max: 10 },
+  { key: "8-9",  label: "8–9",  min: 8, max: 9 },
+  { key: "7-8",  label: "7–8",  min: 7, max: 8 },
+  { key: "6-7",  label: "6–7",  min: 6, max: 7 },
+  { key: "5-6",  label: "5–6",  min: 5, max: 6 },
+  { key: "lt5",  label: "<5",   min: 0, max: 5 },
+];
+
+// Cuenta cuántas filas caen en cada banda de GRADE_BANDS según gradePctOf.
+// Devuelve un objeto { [band.key]: count }. Las filas sin nota no cuentan.
+export function countGradeBands(rows) {
+  const counts = Object.fromEntries(GRADE_BANDS.map((b) => [b.key, 0]));
+  for (const s of Array.isArray(rows) ? rows : []) {
+    const pct = gradePctOf(s);
+    if (pct == null || !Number.isFinite(Number(pct))) continue;
+    const g = Number(pct) / 10;
+    const band = GRADE_BANDS.find((b) =>
+      b.min === 0 ? g < b.max : b.max >= 10 ? g >= b.min : g >= b.min && g < b.max
+    );
+    if (band) counts[band.key]++;
+  }
+  return counts;
+}
+
+export function suggestRouteForStudent(s, thresholds = DEFAULT_THRESHOLDS) {
+  const risk = riskOf(s, thresholds);
+  const gp = gradePctOf(s);
+  const perf = gp != null && Number.isFinite(Number(gp)) ? Number(gp) : null;
+  const watch = thresholdValue(thresholds, "watch");
   const cov = s?.coveragePct != null ? Number(s.coveragePct) : null;
 
   if (cov != null && cov < 40) {
@@ -148,7 +209,7 @@ export function suggestRouteForStudent(s, thresholds) {
     };
   }
 
-  if (risk === "medio" || (perf != null && perf < thresholds.watch)) {
+  if (risk === "medio" || (perf != null && perf < watch)) {
     const macro = s?.mostCriticalMacro?.code;
     return {
       id: "route_watch",
@@ -430,19 +491,19 @@ export function parseFormulaReferences(formula) {
 // "CORTE UNO", "Total Corte 1", "Nota Cierre Primer Corte", "DEFINITIVA CORTE 1",
 // "Corte I", "Corte Único", "FIRST TERM"). Las categorías o actividades que solo
 // MENCIONAN el corte ("Trabajos Corte 1", "Taller primer corte", "C1 - Tareas")
-// no lo son. Devuelve el período (1..4) o null.
+// no lo son. Devuelve el período (1..3) o null: el backend solo maneja los
+// cortes 1-3, así que "Corte 4", "Corte IV", "Cuarto corte" o "C4" no cuentan.
 const CORTE_ORDINALS = {
   1: 1, i: 1, uno: 1, primer: 1, primero: 1, primera: 1, "1er": 1, "1ro": 1, unico: 1, first: 1, "1st": 1,
   2: 2, ii: 2, dos: 2, segundo: 2, segunda: 2, "2do": 2, second: 2, "2nd": 2,
   3: 3, iii: 3, tres: 3, tercer: 3, tercero: 3, tercera: 3, "3er": 3, "3ro": 3, third: 3, "3rd": 3,
-  4: 4, iv: 4, cuatro: 4, cuarto: 4,
 };
 const CORTE_LABEL_RE = new RegExp(
   "^(?:nota\\s+|total\\s+|calificacion\\s+|definitiva\\s+)?(?:de\\s+)?(?:cierre\\s+)?(?:del?\\s+)?"
   + "(?:"
-  + "(?:corte|cohorte)\\s*(?:n\\s*)?([1-4]|iv|i{1,3}|uno|dos|tres|cuatro|unico)"
-  + "|(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|cuarto|1er|1ro|2do|3er|3ro)\\s+(?:corte|cohorte)"
-  + "|c([1-4])"
+  + "(?:corte|cohorte)\\s*(?:n\\s*)?([1-3]|i{1,3}|uno|dos|tres|unico)"
+  + "|(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|1er|1ro|2do|3er|3ro)\\s+(?:corte|cohorte)"
+  + "|c([1-3])"
   + "|(first|second|third|1st|2nd|3rd)\\s+term"
   + "|term\\s*([1-3])"
   + ")"

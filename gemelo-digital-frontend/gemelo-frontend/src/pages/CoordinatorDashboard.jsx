@@ -4,6 +4,7 @@ import { useAuth } from "../context/useAuth";
 import { injectStyles } from "../styles/global";
 import Breadcrumb from "../components/ui/Breadcrumb";
 import { downloadCsv } from "../utils/export";
+import { DEFAULT_THRESHOLDS } from "../utils/helpers";
 import FiltersCard from "./coordinator/FiltersCard";
 import ProfessorsTab from "./coordinator/ProfessorsTab";
 import CoursesTab from "./coordinator/CoursesTab";
@@ -458,7 +459,7 @@ export default function CoordinatorDashboard({ onClose }) {
                 label="Nota final calculada"
                 value={kpis.finalAvgPct != null ? (kpis.finalAvgPct / 10).toFixed(1) : "—"}
                 hint={kpis.finalCourses ? `${kpis.finalWithGrade} estudiantes en ${kpis.finalCourses} cursos · ${kpis.finalReleased} publicadas` : "Sin datos (actualiza los resúmenes)"}
-                tone={kpis.finalAvgPct == null ? undefined : kpis.finalAvgPct < 50 ? "critical" : kpis.finalAvgPct < 70 ? "watch" : "ok"}
+                tone={kpis.finalAvgPct == null ? undefined : kpis.finalAvgPct < DEFAULT_THRESHOLDS.critical ? "critical" : kpis.finalAvgPct < DEFAULT_THRESHOLDS.watch ? "watch" : "ok"}
               />
               <KpiCard label="Entregas por calificar" value={kpis.backlog} tone={kpis.backlog > 0 ? "watch" : undefined} />
               <KpiCard

@@ -1,4 +1,4 @@
-import { computeRiskFromPct } from "./helpers";
+import { gradePctOf, riskOf, PASS_PCT } from "./helpers";
 
 function normalizeVoiceText(text) {
   return String(text || "")
@@ -44,7 +44,7 @@ export function parseVoiceCommand(rawText) {
     return { type: "open_drawer_tab", tab: "resumen", message: "Abriendo resumen del estudiante." };
   }
   if (includesAny(text, ["aprobados","aprobado","pasando"])) {
-    return { type: "filter_approved", message: "Mostrando estudiantes aprobados (≥7.0)." };
+    return { type: "filter_approved", message: `Mostrando estudiantes aprobados (≥${(PASS_PCT / 10).toFixed(1)}).` };
   }
 
   const buscarMatch = text.match(/(?:busca|buscar|abrir|abre|mostrar|muestrame)\s+a?\s*([a-zà-ü\s]+)$/i);
@@ -60,19 +60,21 @@ export function parseVoiceCommand(rawText) {
   return { type: "unknown", message: "No se entendió el comando. Prueba: 'estudiante con resultado más bajo' o 'resultados de aprendizaje'." };
 }
 
+// La nota de cada fila es gradePctOf (nota final ?? promedio de lo calificado).
 export function findLowestResultStudent(rows) {
   const valid = (Array.isArray(rows) ? rows : []).filter(
-    (s) => !s?.isLoading && s?.currentPerformancePct != null && !Number.isNaN(Number(s.currentPerformancePct))
+    (s) => !s?.isLoading && gradePctOf(s) != null && !Number.isNaN(Number(gradePctOf(s)))
   );
   if (!valid.length) return null;
-  return valid.slice().sort((a, b) => Number(a.currentPerformancePct) - Number(b.currentPerformancePct))[0];
+  return valid.slice().sort((a, b) => Number(gradePctOf(a)) - Number(gradePctOf(b)))[0];
 }
 
 export function findHighestRiskStudent(rows) {
   const valid = (Array.isArray(rows) ? rows : []).filter((s) => !s?.isLoading);
   if (!valid.length) return null;
   const riskRank = (s) => {
-    const risk = computeRiskFromPct(s?.currentPerformancePct);
+    // Riesgo ya calculado en la fila (umbrales del curso); si falta, desde la nota
+    const risk = riskOf(s);
     if (risk === "alto") return 0;
     if (risk === "medio") return 1;
     if (risk === "bajo") return 2;
@@ -81,7 +83,7 @@ export function findHighestRiskStudent(rows) {
   return valid.slice().sort((a, b) => {
     const rd = riskRank(a) - riskRank(b);
     if (rd !== 0) return rd;
-    return Number(a?.currentPerformancePct ?? 999) - Number(b?.currentPerformancePct ?? 999);
+    return Number(gradePctOf(a) ?? 999) - Number(gradePctOf(b) ?? 999);
   })[0];
 }
 

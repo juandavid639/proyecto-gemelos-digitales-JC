@@ -1,5 +1,5 @@
 import React from "react";
-import { fmtPct, fmtGrade10FromPct, computeRiskFromPct } from "../../utils/helpers";
+import { fmtPct, fmtGrade10FromPct, gradePctOf, riskOf, isApprovedPct, PASS_PCT, DEFAULT_THRESHOLDS } from "../../utils/helpers";
 import { sanitizeHtml } from "../../utils/sanitize";
 import { elSpeak, elStop } from "../../utils/speech";
 import { apiPostStream } from "../../utils/api";
@@ -12,7 +12,7 @@ import FeedbackButtons from "../ai/FeedbackButtons";
 const newMsgId = () => Date.now();
 const thinkingDelayMs = () => 500 + Math.random() * 300;
 
-export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDashboard, courseInfo }) {
+export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDashboard, courseInfo, thresholds }) {
   const [msgs, setMsgs] = React.useState(() => [{
     id: 0, role: "bot", fromVoice: false,
     text: `Listo. Tengo cargados los datos de <strong>${courseInfo?.Name || "este curso"}</strong>. Pregúntame lo que quieras sobre el curso: riesgo, notas, cortes, contenido o qué hacer con un estudiante. Escríbeme o usa el micrófono 🎙️.`,
@@ -36,13 +36,18 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
   }, [msgs, aiStatus]);
 
   // ── Pre-compute course data ──
-  const withGrades = (Array.isArray(studentRows) ? studentRows : []).filter((s) => s.currentPerformancePct != null);
+  // La nota de cada estudiante es la nota final (o el promedio de lo calificado
+  // si el curso no tiene nota final), con los umbrales del curso.
+  const critPct = Number(thresholds?.critical ?? DEFAULT_THRESHOLDS.critical);
+  const watchPct = Number(thresholds?.watch ?? DEFAULT_THRESHOLDS.watch);
+  const pass10 = (PASS_PCT / 10).toFixed(1);
+  const withGrades = (Array.isArray(studentRows) ? studentRows : []).filter((s) => gradePctOf(s) != null);
   const avg = withGrades.length
-    ? (withGrades.reduce((a, s) => a + Number(s.currentPerformancePct) / 10, 0) / withGrades.length).toFixed(2)
+    ? (withGrades.reduce((a, s) => a + Number(gradePctOf(s)) / 10, 0) / withGrades.length).toFixed(2)
     : null;
-  const altos  = (Array.isArray(studentRows) ? studentRows : []).filter((s) => computeRiskFromPct(s.currentPerformancePct) === "alto");
-  const medios = (Array.isArray(studentRows) ? studentRows : []).filter((s) => computeRiskFromPct(s.currentPerformancePct) === "medio");
-  const zeros  = (Array.isArray(studentRows) ? studentRows : []).filter((s) => s.currentPerformancePct == null);
+  const altos  = (Array.isArray(studentRows) ? studentRows : []).filter((s) => riskOf(s, thresholds) === "alto");
+  const medios = (Array.isArray(studentRows) ? studentRows : []).filter((s) => riskOf(s, thresholds) === "medio");
+  const zeros  = (Array.isArray(studentRows) ? studentRows : []).filter((s) => gradePctOf(s) == null);
   const courseName = courseInfo?.Name || "el curso";
 
   // ── Banco de sugerencias (rotación aleatoria cada apertura) ──
@@ -55,7 +60,7 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
     { icon: "🎯", label: "¿Qué RA está más crítico?" },
     { icon: "📋", label: "Dame un resumen del curso" },
     { icon: "🟡", label: "¿Quiénes están en riesgo medio?" },
-    { icon: "📦", label: "¿Cuántos aprobaron (≥7.0)?" },
+    { icon: "📦", label: `¿Cuántos aprobaron (≥${pass10})?` },
     { icon: "🔍", label: "¿Cuál es la cobertura promedio?" },
     { icon: "⏳", label: "¿Cuántos tienen pendientes sin calificar?" },
     { icon: "🛤️", label: "¿Qué rutas de intervención hay?" },
@@ -97,35 +102,37 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
       const ras = Array.isArray(raDashboard?.ras) ? raDashboard.ras.filter(r => r.studentsWithData > 0) : [];
       if (!ras.length) return "Sin datos de RA aún. Se requieren evaluaciones con rúbricas calificadas.";
       const sorted = [...ras].sort((a,b) => a.avgPct - b.avgPct);
-      return `${sorted.map(r => `${r.avgPct < 50 ? "[Crítico]" : r.avgPct < 70 ? "[Observación]" : "[OK]"} <strong>${r.code}:</strong> ${fmtPct(r.avgPct)}`).join("<br>")}.<br>Foco: <strong>${sorted[0].code}</strong> (menor desempeño).`;
+      return `${sorted.map(r => `${r.avgPct < critPct ? "[Crítico]" : r.avgPct < watchPct ? "[Observación]" : "[OK]"} <strong>${r.code}:</strong> ${fmtPct(r.avgPct)}`).join("<br>")}.<br>Foco: <strong>${sorted[0].code}</strong> (menor desempeño).`;
     }
 
     // ── Por debajo de 5 (ANTES de "menor" o "bajo" genérico que también captura "nota más baja")
     if (c.includes("debajo de 5") || c.includes("menor a 5") || c.includes("menor de 5") ||
         c.includes("5.0") || c.includes("reprobado") || c.includes("cuantos") && c.includes("5")) {
-      const rep = withGrades.filter(s => s.currentPerformancePct / 10 < 5);
-      return `Con nota menor a 5.0: <strong>${rep.length} de ${n}</strong>.${rep.length ? "<br>" + rep.slice(0,4).map(s=>`‣ ${s.displayName.split(",")[0]} (${fmtGrade10FromPct(s.currentPerformancePct)})`).join("<br>") : ""}`;
+      // "reprobado" = por debajo de la nota aprobatoria (PASS_PCT); el resto pregunta por < 5.0
+      const cutPct = c.includes("reprobado") ? PASS_PCT : 50;
+      const rep = withGrades.filter(s => Number(gradePctOf(s)) < cutPct);
+      return `Con nota menor a ${(cutPct / 10).toFixed(1)}: <strong>${rep.length} de ${n}</strong>.${rep.length ? "<br>" + rep.slice(0,4).map(s=>`‣ ${s.displayName.split(",")[0]} (${fmtGrade10FromPct(gradePctOf(s))})`).join("<br>") : ""}`;
     }
 
     // ── Nota más baja / quién tiene la peor nota
     if ((c.includes("nota") && (c.includes("mas baja") || c.includes("baja") || c.includes("peor") || c.includes("menor nota"))) ||
         c.includes("nota minima") || (c.includes("quien") && c.includes("baj"))) {
-      const worst = [...withGrades].sort((a, b) => a.currentPerformancePct - b.currentPerformancePct)[0];
+      const worst = [...withGrades].sort((a, b) => gradePctOf(a) - gradePctOf(b))[0];
       if (!worst) return "Sin calificaciones registradas aún.";
-      return `Nota más baja: <strong>${worst.displayName}</strong> con <strong>${fmtGrade10FromPct(worst.currentPerformancePct)}</strong>.`;
+      return `Nota más baja: <strong>${worst.displayName}</strong> con <strong>${fmtGrade10FromPct(gradePctOf(worst))}</strong>.`;
     }
 
     // ── Riesgo alto (ANTES de riesgo genérico)
     if (c.includes("riesgo alto") || c.includes("alto riesgo") ||
         (c.includes("riesgo") && (c.includes("quienes") || c.includes("quién") || c.includes("quienes estan"))) ) {
       if (!altos.length) return "Ningún estudiante en riesgo alto actualmente.";
-      return `Riesgo alto (${altos.length}):<br>${altos.slice(0, 6).map(s => `‣ ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(s.currentPerformancePct)}`).join("<br>")}${altos.length > 6 ? `<br>… y ${altos.length - 6} más` : ""}`;
+      return `Riesgo alto (${altos.length}):<br>${altos.slice(0, 6).map(s => `‣ ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(gradePctOf(s))}`).join("<br>")}${altos.length > 6 ? `<br>… y ${altos.length - 6} más` : ""}`;
     }
 
     // ── Riesgo medio
     if (c.includes("riesgo medio") || c.includes("medio riesgo")) {
       if (!medios.length) return "Ningún estudiante en riesgo medio actualmente.";
-      return `Riesgo medio (${medios.length}):<br>${medios.slice(0, 5).map(s => `‣ ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(s.currentPerformancePct)}`).join("<br>")}${medios.length > 5 ? `<br>… y ${medios.length - 5} más` : ""}`;
+      return `Riesgo medio (${medios.length}):<br>${medios.slice(0, 5).map(s => `‣ ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(gradePctOf(s))}`).join("<br>")}${medios.length > 5 ? `<br>… y ${medios.length - 5} más` : ""}`;
     }
 
     // ── Riesgo general
@@ -136,15 +143,15 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
 
     // ── Alertas críticas
     if (c.includes("alerta")) {
-      const crit = altos.filter(s => s.currentPerformancePct != null && s.currentPerformancePct < 50);
-      return `Sin nota: <strong>${zeros.length}</strong> · Nota menor a 5: <strong>${crit.length}</strong>.<br>${crit.length ? crit.slice(0,3).map(s => `‣ ${s.displayName.split(",")[0]} (${fmtGrade10FromPct(s.currentPerformancePct)})`).join("<br>") : ""}`;
+      const crit = altos.filter(s => gradePctOf(s) != null && Number(gradePctOf(s)) < critPct);
+      return `Sin nota: <strong>${zeros.length}</strong> · Nota menor a ${(critPct / 10).toFixed(1)}: <strong>${crit.length}</strong>.<br>${crit.length ? crit.slice(0,3).map(s => `‣ ${s.displayName.split(",")[0]} (${fmtGrade10FromPct(gradePctOf(s))})`).join("<br>") : ""}`;
     }
 
     // ── Top estudiantes
     if (c.includes("top") || c.includes("mejor") || c.includes("destacado") || (c.includes("cuales") && c.includes("top"))) {
-      const sorted = [...withGrades].sort((a, b) => b.currentPerformancePct - a.currentPerformancePct).slice(0, 3);
+      const sorted = [...withGrades].sort((a, b) => gradePctOf(b) - gradePctOf(a)).slice(0, 3);
       if (!sorted.length) return "Sin calificaciones disponibles aún.";
-      return `Top 3:<br>${sorted.map((s, i) => `${i+1}. ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(s.currentPerformancePct)}`).join("<br>")}`;
+      return `Top 3:<br>${sorted.map((s, i) => `${i+1}. ${s.displayName.split(",")[0]} — ${fmtGrade10FromPct(gradePctOf(s))}`).join("<br>")}`;
     }
 
     // ── Resumen del curso
@@ -160,8 +167,8 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
 
     // ── Aprobados
     if (c.includes("aprobado") || c.includes("pasando") || c.includes("aprobaron") || c.includes("aprobaron")) {
-      const ap = withGrades.filter(s => s.currentPerformancePct / 10 >= 7);
-      return `Aprobados (nota mayor o igual a 7.0): <strong>${ap.length} de ${n}</strong> (${n ? Math.round(ap.length/n*100) : 0}%).`;
+      const ap = withGrades.filter(s => isApprovedPct(gradePctOf(s)));
+      return `Aprobados (nota mayor o igual a ${pass10}): <strong>${ap.length} de ${n}</strong> (${n ? Math.round(ap.length/n*100) : 0}%).`;
     }
 
     // ── Cobertura
@@ -181,7 +188,7 @@ export default function VoiceAssistant({ orgUnitId, studentRows, overview, raDas
       const ras = Array.isArray(raDashboard?.ras) ? raDashboard.ras.filter(r => r.studentsWithData > 0) : [];
       if (!ras.length) return "Sin datos de RA aún. Se requieren evaluaciones con rúbricas calificadas.";
       const sorted = [...ras].sort((a,b) => a.avgPct - b.avgPct);
-      return `${sorted.map(r => `${r.avgPct < 50 ? "[Crítico]" : r.avgPct < 70 ? "[Obs]" : "[OK]"} <strong>${r.code}:</strong> ${fmtPct(r.avgPct)}`).join(" · ")}<br>Foco: <strong>${sorted[0].code}</strong>.`;
+      return `${sorted.map(r => `${r.avgPct < critPct ? "[Crítico]" : r.avgPct < watchPct ? "[Obs]" : "[OK]"} <strong>${r.code}:</strong> ${fmtPct(r.avgPct)}`).join(" · ")}<br>Foco: <strong>${sorted[0].code}</strong>.`;
     }
 
     // ── Rutas de intervención

@@ -21,6 +21,7 @@ import { apiUrl, apiGetCached, apiPost, getSessionId, setSessionId, authHeaders 
 import {
   toDate, weeksBetween, clamp, normStatus, contentRhythmStatus, flattenOutcomeDescriptions,
   computeRiskFromPct, contentTypeLabel, countEducationalResources,
+  DEFAULT_THRESHOLDS, PASS_PCT, gradePctOf, isApprovedPct, suggestRouteForStudent,
 } from "../utils/helpers";
 import { isStudentRole } from "../utils/roles";
 import VoiceAssistant from "../components/dashboard/VoiceAssistant";
@@ -264,7 +265,38 @@ export default function TeacherDashboard() {
   const [contentRoot, setContentRoot] = useState([]);
   const [overview, setOverview] = useState(null);
   const [studentsList, setStudentsList] = useState(null);
-  const [studentRows, setStudentRows] = useState([]);
+  const [rawStudentRows, setStudentRows] = useState([]);
+
+  // #13 Per-course threshold override (persisted in localStorage)
+  const [thresholdsOverride, setThresholdsOverride] = useState(null);
+  // Memoizado para que `thresholds` tenga identidad estable entre renders
+  // (es dependencia de varios useMemo más abajo).
+  const overviewThresholds = overview?.thresholds;
+  const baseThresholds = useMemo(
+    () => overviewThresholds || DEFAULT_THRESHOLDS,
+    [overviewThresholds]
+  );
+  const thresholds = useMemo(() => {
+    return thresholdsOverride
+      ? { ...baseThresholds, ...thresholdsOverride }
+      : baseThresholds;
+  }, [baseThresholds, thresholdsOverride]);
+
+  // Filas con el riesgo recalculado con los umbrales efectivos (curso + override
+  // local), para que la lista, los KPIs, el donut, los filtros y las rutas usen
+  // siempre la misma clasificación (nota final ?? promedio de lo calificado).
+  const studentRows = useMemo(
+    () =>
+      rawStudentRows.map((s) => {
+        if (s.isLoading) return s;
+        const risk = computeRiskFromPct(gradePctOf(s), thresholds);
+        if (risk === s.risk) return s;
+        const next = { ...s, risk };
+        next.route = suggestRouteForStudent(next, thresholds);
+        return next;
+      }),
+    [rawStudentRows, thresholds]
+  );
   const [raDashboard, setRaDashboard] = useState(null);
   // Pestaña activa en "Prioridad académica": RA por rúbrica/asignación vs por quiz.
   const [raTab, setRaTab] = useState("rubrica");
@@ -561,8 +593,7 @@ export default function TeacherDashboard() {
     setStudentDetail, setStudentLoading, setStudentErr, setDrawerTab,
   });
 
-  // #13 Per-course threshold override (persisted in localStorage)
-  const [thresholdsOverride, setThresholdsOverride] = useState(null);
+  // #13 Override de umbrales: el estado y `thresholds` se declaran arriba (junto a studentRows)
   const [showThresholdsModal, setShowThresholdsModal] = useState(false);
   useEffect(() => {
     if (!orgUnitId) { setThresholdsOverride(null); return; }
@@ -571,18 +602,6 @@ export default function TeacherDashboard() {
       setThresholdsOverride(raw ? JSON.parse(raw) : null);
     } catch { setThresholdsOverride(null); }
   }, [orgUnitId]);
-  // Memoizado para que `thresholds` tenga identidad estable entre renders
-  // (es dependencia de varios useMemo más abajo).
-  const overviewThresholds = overview?.thresholds;
-  const baseThresholds = useMemo(
-    () => overviewThresholds || { critical: 50, watch: 70 },
-    [overviewThresholds]
-  );
-  const thresholds = useMemo(() => {
-    return thresholdsOverride
-      ? { ...baseThresholds, ...thresholdsOverride }
-      : baseThresholds;
-  }, [baseThresholds, thresholdsOverride]);
   const saveThresholds = (next) => {
     if (!orgUnitId) return;
     const clean = {
@@ -599,11 +618,13 @@ export default function TeacherDashboard() {
   };
 
   const riskData = useMemo(() => {
-    // Calculado desde notas reales (no globalRiskDistribution del backend que puede ser por RA)
+    // Calculado desde la nota de cada fila (nota final ?? promedio de lo calificado,
+    // ya clasificada con los umbrales del curso), no desde globalRiskDistribution
+    // del backend que puede ser por RA.
     const counts = { alto: 0, medio: 0, bajo: 0 };
     for (const s of studentRows) {
-      if (s.isLoading || s.currentPerformancePct == null) continue;
-      const r = computeRiskFromPct(s.currentPerformancePct);
+      if (s.isLoading || gradePctOf(s) == null) continue;
+      const r = s.risk;
       if (r in counts) counts[r]++;
     }
     return [
@@ -849,7 +870,8 @@ const quizOutcomesData = useMemo(() => {
     const loaded = studentRows.filter((s) => !s.isLoading);
     const list = [];
     for (const s of loaded) {
-      const risk = computeRiskFromPct(s.currentPerformancePct);
+      const risk = s.risk;
+      const gradePct = gradePctOf(s);
       const overdueList = overdueNoSubmitByUser.get(s.userId) || [];
       const isLowGrade = risk === "alto";
       const hasOverdue = overdueList.length > 0;
@@ -860,6 +882,8 @@ const quizOutcomesData = useMemo(() => {
         name: s.displayName || `Estudiante ${s.userId}`,
         risk,
         currentPerformancePct: s.currentPerformancePct != null ? Number(s.currentPerformancePct) : null,
+        finalGradePct: s.finalGradePct != null ? Number(s.finalGradePct) : null,
+        gradePct: gradePct != null ? Number(gradePct) : null,
         coveragePct: Number(s.coveragePct ?? 0),
         isLowGrade,
         hasOverdue,
@@ -875,7 +899,7 @@ const quizOutcomesData = useMemo(() => {
       if (to !== 0) return to;
       const ov = (b.overdueList?.length ?? 0) - (a.overdueList?.length ?? 0);
       if (ov !== 0) return ov;
-      return (a.currentPerformancePct ?? 999) - (b.currentPerformancePct ?? 999);
+      return (a.gradePct ?? 999) - (b.gradePct ?? 999);
     });
     return list.slice(0, 10);
   }, [studentRows, overdueNoSubmitByUser, inactivityByUser]);
@@ -938,11 +962,11 @@ const quizOutcomesData = useMemo(() => {
 
   const studentsCount = overview?.studentsCount ?? studentsList?.students?.count ?? studentRows.length ?? 0;
   const totalStudents = Number(studentsCount || 0) || 0;
-  // atRiskCount calculado desde nota real (computeRiskFromPct), no desde globalRiskDistribution del backend
+  // atRiskCount calculado desde la nota de la fila (s.risk), no desde globalRiskDistribution del backend
   // que puede basarse en RA/rúbricas y no en el gradebook final.
   const atRiskCount = studentRows.filter((s) => {
-    if (s.isLoading || s.currentPerformancePct == null) return false;
-    return computeRiskFromPct(s.currentPerformancePct) !== "bajo";
+    if (s.isLoading || gradePctOf(s) == null) return false;
+    return s.risk === "alto" || s.risk === "medio";
   }).length;
   const atRiskPct = totalStudents > 0 ? (atRiskCount / totalStudents) * 100 : null;
 
@@ -954,11 +978,11 @@ const quizOutcomesData = useMemo(() => {
       return "solido";
     }
     // Fallback: distribución calculada desde notas reales de studentRows
-    const loaded = studentRows.filter((s) => !s.isLoading && s.currentPerformancePct != null);
+    const loaded = studentRows.filter((s) => !s.isLoading && gradePctOf(s) != null);
     if (!loaded.length) return "pending";
-    const a = loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "alto").length;
-    const m = loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "medio").length;
-    const b = loaded.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "bajo").length;
+    const a = loaded.filter((s) => s.risk === "alto").length;
+    const m = loaded.filter((s) => s.risk === "medio").length;
+    const b = loaded.filter((s) => s.risk === "bajo").length;
     if (a >= m && a >= b && a > 0) return "critico";
     if (m >= a && m >= b && m > 0) return "en desarrollo";
     if (b > 0) return "solido";
@@ -978,20 +1002,20 @@ const quizOutcomesData = useMemo(() => {
       return s ? [s] : [];
     }
     if (advancedQuery.mode === "students-at-risk") {
-      return list.filter((s) => ["alto", "medio"].includes(computeRiskFromPct(s.currentPerformancePct)));
+      return list.filter((s) => ["alto", "medio"].includes(s.risk));
     }
     if (advancedQuery.mode === "approved") {
-      return list.filter((s) => s.currentPerformancePct != null && s.currentPerformancePct >= 70);
+      return list.filter((s) => isApprovedPct(gradePctOf(s)));
     }
 
     // Normal filter path
-    if (onlyRisk) list = list.filter((s) => ["alto", "medio"].includes(computeRiskFromPct(s.currentPerformancePct)));
+    if (onlyRisk) list = list.filter((s) => ["alto", "medio"].includes(s.risk));
 
     // Quick filter chips
     if (quickFilter === "risk_high") {
-      list = list.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "alto");
+      list = list.filter((s) => s.risk === "alto");
     } else if (quickFilter === "risk_medium") {
-      list = list.filter((s) => computeRiskFromPct(s.currentPerformancePct) === "medio");
+      list = list.filter((s) => s.risk === "medio");
     } else if (quickFilter === "no_coverage") {
       list = list.filter((s) => (s.coveragePct ?? 0) < 40);
     } else if (quickFilter === "overdue") {
@@ -999,9 +1023,9 @@ const quizOutcomesData = useMemo(() => {
     } else if (quickFilter === "pending_grade") {
       list = list.filter((s) => (s.pendingSubmittedWeightPct ?? 0) > 0);
     } else if (quickFilter === "approved") {
-      list = list.filter((s) => s.currentPerformancePct != null && s.currentPerformancePct >= 70);
+      list = list.filter((s) => isApprovedPct(gradePctOf(s)));
     } else if (quickFilter === "no_grade") {
-      list = list.filter((s) => s.currentPerformancePct == null);
+      list = list.filter((s) => gradePctOf(s) == null);
     }
 
     const q = query.trim().toLowerCase();
@@ -1262,7 +1286,7 @@ const contentKpis = useMemo(() => {
         case "userId":
           return Number(s.userId || 0);
         case "grade10": {
-          const pct = s.finalGradePct ?? s.currentPerformancePct;
+          const pct = gradePctOf(s);
           return pct == null ? -1 : Number(pct) / 10;
         }
         case "gradedAvg":
@@ -1333,7 +1357,7 @@ const contentKpis = useMemo(() => {
     cmds.push({ id: "fil_med", group: "Filtros", icon: "🟡", label: "Solo riesgo medio", action: () => { setQuickFilter("risk_medium"); setActiveSection("students"); } });
     cmds.push({ id: "fil_overdue", group: "Filtros", icon: "⚠️", label: "Con entregas vencidas", action: () => { setQuickFilter("overdue"); setActiveSection("students"); } });
     cmds.push({ id: "fil_pending", group: "Filtros", icon: "⏳", label: "Con entregas pendientes por calificar", action: () => { setQuickFilter("pending_grade"); setActiveSection("students"); } });
-    cmds.push({ id: "fil_approved", group: "Filtros", icon: "✅", label: "Aprobados (≥7.0)", action: () => { setQuickFilter("approved"); setActiveSection("students"); } });
+    cmds.push({ id: "fil_approved", group: "Filtros", icon: "✅", label: `Aprobados (≥${(PASS_PCT / 10).toFixed(1)})`, action: () => { setQuickFilter("approved"); setActiveSection("students"); } });
     cmds.push({ id: "fil_clear", group: "Filtros", icon: "✖", label: "Limpiar filtros", action: () => { setQuickFilter(null); setQuery(""); setOnlyRisk(false); } });
     // Students — first 20 quick access
     (studentRows || []).slice(0, 50).forEach((s) => {
