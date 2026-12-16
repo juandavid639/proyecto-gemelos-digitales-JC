@@ -43,6 +43,11 @@ class Enrollment(Base):
 
 class GradeItem(Base):
     __tablename__ = "grade_items"
+    # Sin esta restricción dos sincronizaciones simultáneas (dos tareas ECS)
+    # duplicaban filas y desde ahí la sync del curso fallaba para siempre.
+    __table_args__ = (
+        UniqueConstraint("org_unit_id", "brightspace_grade_object_id", name="uq_grade_item_course_object"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_unit_id: Mapped[int] = mapped_column(Integer, index=True)
@@ -306,6 +311,20 @@ class AssistantFeedback(Base):
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class AiJob(Base):
+    """Reserva de una generación de IA en curso, compartida entre tareas ECS
+    (ver app/services/job_lease.py). Se borra al terminar bien; con error
+    queda status='error' para que todas las tareas lo informen."""
+    __tablename__ = "ai_jobs"
+
+    kind: Mapped[str] = mapped_column(String(40), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))              # generating | error
+    lease_until: Mapped[datetime] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AiDocument(Base):

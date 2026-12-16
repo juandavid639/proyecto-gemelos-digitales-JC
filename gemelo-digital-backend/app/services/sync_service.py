@@ -304,6 +304,7 @@ class SyncService:
             updated = 0
 
             db = SessionLocal()
+            seen_ids = set()
             try:
                 for row in items:
                     grade_object_id = row.get("Id") or row.get("id")
@@ -327,12 +328,16 @@ class SyncService:
                     assoc_tool_id = associated.get("ToolId")
                     assoc_tool_item_id = associated.get("ToolItemId")
 
+                    seen_ids.add(grade_object_id)
+                    # .first(): tolera duplicados heredados de antes de la
+                    # restricción única (scalar_one_or_none lanzaba y la sync
+                    # del curso quedaba rota para siempre).
                     entity = db.execute(
                         select(GradeItem).where(
                             GradeItem.org_unit_id == orgUnitId,
                             GradeItem.brightspace_grade_object_id == grade_object_id,
                         )
-                    ).scalar_one_or_none()
+                    ).scalars().first()
 
                     if entity is None:
                         entity = GradeItem(
@@ -352,10 +357,15 @@ class SyncService:
                         inserted += 1
                     else:
                         changed = False
+                        # Las fechas se copian también cuando Brightspace las
+                        # quitó (None): antes quedaba la fecha vieja para siempre.
+                        for attr, val in [("due_date", str(due_date) if due_date else None),
+                                          ("end_date", str(end_date) if end_date else None)]:
+                            if getattr(entity, attr) != val:
+                                setattr(entity, attr, val)
+                                changed = True
                         for attr, val in [
                             ("name", name),
-                            ("due_date", str(due_date) if due_date else None),
-                            ("end_date", str(end_date) if end_date else None),
                             ("grade_type", str(grade_type) if grade_type else None),
                             ("category_id", int(category_id) if category_id is not None else None),
                             ("associated_tool_id", int(assoc_tool_id) if assoc_tool_id is not None else None),
@@ -376,6 +386,15 @@ class SyncService:
                                 changed = True
                         if changed:
                             updated += 1
+
+                # Ítems borrados en Brightspace: fuera del cache (calendario y
+                # panel de actividades). Solo si la respuesta trajo ítems, para
+                # no vaciar el curso ante una respuesta vacía por error.
+                if seen_ids:
+                    db.query(GradeItem).filter(
+                        GradeItem.org_unit_id == orgUnitId,
+                        GradeItem.brightspace_grade_object_id.notin_(seen_ids),
+                    ).delete(synchronize_session=False)
 
                 db.commit()
 

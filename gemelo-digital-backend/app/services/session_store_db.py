@@ -208,6 +208,32 @@ def upsert_async(session_id: str, entry: Dict[str, Any], session_ttl: int) -> No
     _submit(_upsert_sync, session_id, dict(entry), session_ttl)
 
 
+def _submit_and_wait(fn, *args, timeout: float = 3.0) -> None:
+    """Encola en el MISMO escritor (conserva el orden con las escrituras ya
+    encoladas) y espera a que se aplique: login, cierre de sesión y refresh
+    deben verse de inmediato en las demás tareas ECS."""
+    try:
+        _WRITER.submit(fn, *args).result(timeout=timeout)
+    except RuntimeError:
+        pass  # executor cerrado (apagado)
+    except Exception as e:  # noqa: BLE001 — timeout: queda encolada igual
+        logger.warning("session_store_db: escritura no confirmada a tiempo (%s)", str(e)[:120])
+
+
+def upsert_wait(session_id: str, entry: Dict[str, Any], session_ttl: int) -> None:
+    """Como upsert_async, pero espera a que la fila quede escrita."""
+    if not session_id or not _db_available():
+        return
+    _submit_and_wait(_upsert_sync, session_id, dict(entry), session_ttl)
+
+
+def delete_wait(session_id: str) -> None:
+    """Borra la sesión y espera: un cierre de sesión debe valer en todas las tareas."""
+    if not session_id:
+        return
+    _submit_and_wait(_delete_sync, session_id)
+
+
 def delete_async(session_id: str) -> None:
     """Elimina la sesión de la BD en segundo plano. Best-effort.
     Siempre se encola (aunque la BD esté marcada caída) para no dejar viva
@@ -223,6 +249,46 @@ def flush(timeout: float = 5.0) -> None:
         _WRITER.submit(lambda: None).result(timeout=timeout)
     except Exception:
         pass
+
+
+FETCH_OK, FETCH_MISSING, FETCH_ERROR = "ok", "missing", "error"
+
+
+def fetch_status(session_id: str) -> "tuple[Optional[Dict[str, Any]], str]":
+    """(sesión, estado) leyendo SIEMPRE la BD, incluidas sesiones con el
+    access_token vencido (el llamador decide). estado: "ok", "missing" (no
+    existe: se cerró o expiró en otra tarea) o "error" (BD no disponible:
+    el llamador conserva lo que tenga en memoria)."""
+    if not session_id or not _db_available():
+        return None, FETCH_ERROR
+    from sqlalchemy import select
+    from app.db.models import AppSession
+    from app.db.session import SessionLocal
+    db = None
+    try:
+        db = SessionLocal()
+        row = db.execute(
+            select(AppSession).where(AppSession.session_id == _key(session_id))
+        ).scalar_one_or_none()
+        if row is None:
+            row = db.execute(
+                select(AppSession).where(AppSession.session_id == session_id)
+            ).scalar_one_or_none()
+        if row is None or (row.purge_after and datetime.utcnow() > row.purge_after):
+            return None, FETCH_MISSING
+        data = _decrypt(row.data or "")
+        if not data or not data.get("access_token"):
+            return None, FETCH_MISSING
+        return data, FETCH_OK
+    except Exception as e:
+        _mark_db_down(e)
+        return None, FETCH_ERROR
+    finally:
+        try:
+            if db:
+                db.close()
+        except Exception:
+            pass
 
 
 def fetch(session_id: str, include_expired: bool = False) -> Optional[Dict[str, Any]]:

@@ -91,6 +91,12 @@ def run_migrations_online() -> None:
         )
 
         with context.begin_transaction():
+            # Cada tarea ECS corre `alembic upgrade head` al arrancar: al
+            # desplegar o escalar varias lo hacían a la vez y alguna fallaba
+            # (tabla/índice ya existente) y quedaba en reinicio. El bloqueo
+            # las serializa; la que llega después ve la BD ya migrada.
+            if connection.dialect.name == "postgresql":
+                connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7428301)")
             context.run_migrations()
 
 

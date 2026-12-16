@@ -91,8 +91,9 @@ async def ensure_fresh_session_token(sid: str) -> Optional[str]:
 
     lock = _REFRESH_LOCKS.setdefault(sid, asyncio.Lock())
     async with lock:
-        # Otra request pudo refrescar mientras esperábamos el lock.
-        session = get_refreshable_session(sid)
+        # Otra request (u OTRA TAREA ECS) pudo refrescar mientras esperábamos:
+        # se relee la BD, no solo la memoria.
+        session = get_refreshable_session(sid, force=True)
         if not session:
             return None
         if not _needs_refresh(session):
@@ -108,11 +109,14 @@ async def ensure_fresh_session_token(sid: str) -> Optional[str]:
             update_session_tokens(sid, new_data)
             _REFRESH_LOCKS.pop(sid, None)
             return new_data["access_token"]
-        # El refresh falló (refresh_token revocado, red, etc.): si el token
-        # actual aún sirve se usa; si ya venció, el usuario debe re-loguearse.
+        # El refresh falló. Causa típica con varias tareas: otra tarea
+        # refrescó a la vez y Brightspace rotó el refresh_token, dejando
+        # inválido el nuestro. Se relee la BD: si ya hay un token vigente
+        # nuevo, se usa ese en vez de sacar al usuario.
         logger.warning("Refresh falló para sid=%s", sid[:8] + "...")
         _REFRESH_LOCKS.pop(sid, None)
-        return _usable(session)
+        latest = get_refreshable_session(sid, force=True)
+        return _usable(latest) if latest else _usable(session)
 
 JsonType = Union[Dict[str, Any], List[Any]]
 

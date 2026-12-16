@@ -33,6 +33,11 @@ SESSION_STORE: Dict[str, Dict[str, Any]] = {}
 _STORE_LOCK = threading.Lock()
 
 SESSION_TTL = 60 * 60 * 8   # 8 horas — igual que la cookie
+# El servicio corre en varias tareas ECS: la memoria de cada una es solo una
+# caché de app_sessions. Pasado este tiempo se vuelve a leer la BD, así un
+# cierre de sesión o un refresh hecho en otra tarea se ve aquí.
+SESSION_REVALIDATE_S = 30.0
+_CACHED_AT: Dict[str, float] = {}
 CLEANUP_EVERY = 300          # limpiar entradas expiradas cada 5 min
 _last_cleanup = 0.0
 
@@ -97,11 +102,15 @@ def _maybe_cleanup() -> None:
         pass
 
 
-def _db_upsert(session_id: str, entry: Dict[str, Any]) -> None:
-    """Write-through a Postgres (best-effort, no bloquea ni lanza)."""
+def _db_upsert(session_id: str, entry: Dict[str, Any], *, wait: bool = False) -> None:
+    """Write-through a Postgres (best-effort, no lanza). Con wait espera a que
+    quede escrita (login y refresh: otras tareas ECS deben verla ya)."""
     try:
         from app.services import session_store_db
-        session_store_db.upsert_async(session_id, entry, SESSION_TTL)
+        if wait:
+            session_store_db.upsert_wait(session_id, entry, SESSION_TTL)
+        else:
+            session_store_db.upsert_async(session_id, entry, SESSION_TTL)
     except Exception:
         pass
  
@@ -132,31 +141,54 @@ def save_session(session_id: str, token_data: Dict[str, Any]) -> None:
     }
     with _STORE_LOCK:
         SESSION_STORE[session_id] = entry
+        _CACHED_AT[session_id] = now
         _persist_locked()
-    _db_upsert(session_id, entry)
+    # Se espera la escritura: la siguiente petición (/auth/me) puede caer en
+    # otra tarea y debe encontrar la sesión.
+    _db_upsert(session_id, entry, wait=True)
+
+
+def _cached_or_db(session_id: str, *, force: bool = False) -> Optional[Dict[str, Any]]:
+    """Sesión desde la memoria si se leyó hace < SESSION_REVALIDATE_S; si no
+    (o con force), desde Postgres. Si la BD dice que ya no existe (cerrada o
+    expirada en otra tarea) se descarta; si la BD no responde se usa la
+    memoria para no tumbar a nadie."""
+    if not session_id:
+        return None
+    now = time.time()
+    with _STORE_LOCK:
+        s = SESSION_STORE.get(session_id)
+        fresh = s is not None and (now - _CACHED_AT.get(session_id, 0.0)) < SESSION_REVALIDATE_S
+    if fresh and not force:
+        return s
+    try:
+        from app.services import session_store_db
+        db_s, status = session_store_db.fetch_status(session_id)
+    except Exception:
+        db_s, status = None, "error"
+    if status == "ok":
+        with _STORE_LOCK:
+            SESSION_STORE[session_id] = db_s
+            _CACHED_AT[session_id] = now
+        return db_s
+    if status == "missing":
+        with _STORE_LOCK:
+            SESSION_STORE.pop(session_id, None)
+            _CACHED_AT.pop(session_id, None)
+        return None
+    return s  # BD no disponible: lo que haya en memoria
 
 
 def get_session(session_id: str) -> Optional[Dict[str, Any]]:
     """Retorna la sesión si existe y no expiró, o None.
 
-    Fast-path: memoria. Si no está (p. ej. el backend se reinició/redesplegó),
-    fallback a Postgres (app_sessions) y rehidratación en memoria — así los
-    usuarios no pierden la sesión con cada deploy.
+    Memoria como caché corta de Postgres (app_sessions): sobrevive a
+    reinicios/deploys y ve los cierres de sesión y refresh de otras tareas.
     """
     _maybe_cleanup()
-    with _STORE_LOCK:
-        s = SESSION_STORE.get(session_id)
+    s = _cached_or_db(session_id)
     if not s:
-        # Fallback: ¿sobrevivió en Postgres a un reinicio?
-        try:
-            from app.services import session_store_db
-            s = session_store_db.fetch(session_id)
-        except Exception:
-            s = None
-        if not s:
-            return None
-        with _STORE_LOCK:
-            SESSION_STORE[session_id] = s
+        return None
     now = time.time()
     # expires_at se renueva con cada refresh del token; iat + SESSION_TTL es
     # el techo absoluto de la sesión (igual que la cookie).
@@ -171,25 +203,16 @@ def get_session(session_id: str) -> Optional[Dict[str, Any]]:
     return s
 
 
-def get_refreshable_session(session_id: str) -> Optional[Dict[str, Any]]:
+def get_refreshable_session(session_id: str, *, force: bool = False) -> Optional[Dict[str, Any]]:
     """Como get_session pero también devuelve sesiones cuyo access_token ya
     venció, si tienen refresh_token y no superaron el techo absoluto
     (iat + SESSION_TTL). Lo usa el refresh de tokens: sin esto, un usuario
     inactivo más de 1 h perdía la sesión aunque pudiera renovarse."""
     if not session_id:
         return None
-    with _STORE_LOCK:
-        s = SESSION_STORE.get(session_id)
+    s = _cached_or_db(session_id, force=force)
     if not s:
-        try:
-            from app.services import session_store_db
-            s = session_store_db.fetch(session_id, include_expired=True)
-        except Exception:
-            s = None
-        if not s:
-            return None
-        with _STORE_LOCK:
-            SESSION_STORE[session_id] = s
+        return None
     now = time.time()
     if now > float(s.get("iat") or now) + SESSION_TTL:
         return None
@@ -201,10 +224,12 @@ def get_refreshable_session(session_id: str) -> Optional[Dict[str, Any]]:
 def delete_session(session_id: str) -> None:
     with _STORE_LOCK:
         SESSION_STORE.pop(session_id, None)
+        _CACHED_AT.pop(session_id, None)
         _persist_locked()
     try:
         from app.services import session_store_db
-        session_store_db.delete_async(session_id)
+        # Se espera el borrado: las demás tareas lo ven en su próxima revalidación.
+        session_store_db.delete_wait(session_id)
     except Exception:
         pass
  
@@ -276,9 +301,12 @@ def update_session_tokens(
             s["scope"] = new_token_data["scope"]
 
         SESSION_STORE[session_id] = s
+        _CACHED_AT[session_id] = time.time()
         _persist_locked()
         updated = dict(s)
-    _db_upsert(session_id, updated)
+    # Se espera la escritura: si Brightspace rotó el refresh_token, las demás
+    # tareas deben leer el nuevo (con el viejo su refresh fallaría).
+    _db_upsert(session_id, updated, wait=True)
     return True
 
 

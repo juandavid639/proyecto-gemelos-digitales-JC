@@ -17,9 +17,10 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services import ai_store
+from app.services import ai_store, job_lease
 from app.services import course_assistant as ca
 from app.services.assistant_privacy import Pseudonymizer
 
@@ -77,22 +78,50 @@ def recent_job_error(kind: str, key: str, *, clock=time.monotonic) -> Optional[s
     return None
 
 
-def start_job(kind: str, key: str, factory, *, clock=time.monotonic) -> None:
-    """Lanza `factory()` en segundo plano si no hay ya un trabajo para (kind, key)."""
+async def job_active(kind: str, key: str) -> bool:
+    """¿Hay una generación en curso en ESTA tarea o en cualquier otra?"""
+    if job_running(kind, key):
+        return True
+    st = await asyncio.to_thread(job_lease.state, kind, key)
+    return bool(st and st["status"] == "generating")
+
+
+async def job_error(kind: str, key: str) -> Optional[str]:
+    """Error reciente de la última generación (de esta tarea o de otra)."""
+    local = recent_job_error(kind, key)
+    if local:
+        return local
+    st = await asyncio.to_thread(job_lease.state, kind, key)
+    if st and st["status"] == "error" and st.get("updated_at"):
+        age = (datetime.utcnow() - st["updated_at"]).total_seconds()
+        if age < JOB_ERROR_TTL_S:
+            return st.get("error") or "No se pudo generar."
+    return None
+
+
+async def start_job(kind: str, key: str, factory, *, clock=time.monotonic) -> None:
+    """Lanza `factory()` en segundo plano si nadie (ninguna tarea) lo está
+    generando: la reserva en Postgres (job_lease) evita generaciones dobles."""
     if job_running(kind, key):
         return
+    if not await asyncio.to_thread(job_lease.claim, kind, key):
+        return  # otra tarea lo está generando
     _JOB_ERRORS.pop((kind, key), None)
 
     async def runner():
+        error: Optional[str] = None
         try:
             await factory()
         except asyncio.CancelledError:
+            error = "Generación cancelada."
             raise
         except Exception as e:  # noqa: BLE001
             logger.warning("ai job %s/%s fallo: %s", kind, key, e)
-            _JOB_ERRORS[(kind, key)] = (clock(), ca.error_message(e))
+            error = ca.error_message(e)
+            _JOB_ERRORS[(kind, key)] = (clock(), error)
         finally:
             _JOBS.pop((kind, key), None)
+            await asyncio.to_thread(job_lease.finish, kind, key, error)
 
     _JOBS[(kind, key)] = asyncio.create_task(runner())
 
@@ -132,14 +161,14 @@ async def weekly_summary(src, svc, ou: int, *, refresh: bool = False, user_id: O
     doc = await asyncio.to_thread(ai_store.get_document, "course_weekly", key)
     # Primero el trabajo en curso: al regenerar, el resumen anterior sigue
     # "vigente" y devolverlo como listo cortaría la espera del navegador.
-    if job_running("course_weekly", key):
+    if await job_active("course_weekly", key):
         return _status(doc, "generating")
     if not refresh and ai_store.is_fresh(doc, WEEKLY_TTL_S):
         return _status(doc, "ready")
-    err = recent_job_error("course_weekly", key)
+    err = await job_error("course_weekly", key)
     if err and not refresh:
         return _status(doc, "error", message=err)
-    start_job("course_weekly", key, lambda: generate_weekly_summary(src, svc, ou, user_id=user_id))
+    await start_job("course_weekly", key, lambda: generate_weekly_summary(src, svc, ou, user_id=user_id))
     return _status(doc, "generating")
 
 
@@ -268,15 +297,15 @@ async def semester_report(
     doc = await asyncio.to_thread(ai_store.get_document, "semester_report", scope_key)
     if ai_store.is_fresh(doc, REPORT_TTL_S):
         return _status(doc, "ready", nextAvailableAt=next_available(doc), limited=bool(refresh))
-    if job_running("semester_report", scope_key):
+    if await job_active("semester_report", scope_key):
         return _status(None, "generating")
-    err = recent_job_error("semester_report", scope_key)
+    err = await job_error("semester_report", scope_key)
     if err and not refresh:
         return _status(None, "error", message=err)
     rows, pending = report_rows(courses, summaries)
     if not rows:
         return {"status": "error", "content": None, "pendingCourses": pending, "error": "sin_datos"}
-    start_job(
+    await start_job(
         "semester_report", scope_key,
         lambda: generate_semester_report(semester, rows, pending, scope_key=scope_key, user_id=user_id),
     )
