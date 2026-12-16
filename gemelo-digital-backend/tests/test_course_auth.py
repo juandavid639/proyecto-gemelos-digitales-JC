@@ -71,6 +71,29 @@ class TestRoleNameInCourse:
         rn = await ca._role_name_in_course({}, "1", 77)
         assert ca.classify_role_name(rn) == "student"
 
+    async def test_estudiante_sin_permiso_de_admin_usa_su_propia_matricula(self, monkeypatch):
+        """Con token de estudiante el endpoint de matrículas por usuario da 403;
+        antes eso dejaba a TODO estudiante como "no matriculado"."""
+        llamadas = []
+
+        async def fake_get(url, headers, params=None):
+            llamadas.append(url)
+            if "/myenrollments/41505" in url:
+                return 200, {"OrgUnit": {"Id": 41505}, "Access": {"IsActive": True, "ClasslistRoleName": "Estudiante EF"}}
+            return 403, {"error": "forbidden"}
+
+        monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
+        rn = await ca._role_name_in_course({}, "8325", 41505)
+        assert ca.classify_role_name(rn) == "student"
+        assert any("/myenrollments/41505" in u for u in llamadas)
+
+    async def test_estudiante_de_otro_curso_sigue_sin_acceso(self, monkeypatch):
+        async def fake_get(url, headers, params=None):
+            return (404, {}) if "/myenrollments/" in url else (403, {})
+
+        monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
+        assert await ca._role_name_in_course({}, "8325", 99999) is None
+
     async def test_no_matriculado_devuelve_None(self, monkeypatch):
         async def fake_get(url, headers, params=None):
             return 200, {"Items": [{"OrgUnit": {"Id": 999}, "Role": {"Name": "Instructor"}}],

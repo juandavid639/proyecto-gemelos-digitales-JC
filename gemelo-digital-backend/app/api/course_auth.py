@@ -85,6 +85,12 @@ async def _role_name_in_course(
             params["bookmark"] = bookmark
         status, data = await _bs_get_cached(url, headers, params)
         if status != 200 or not isinstance(data, dict):
+            if bookmark is None:
+                # Primera página negada: este endpoint es de administración y
+                # con el token de un ESTUDIANTE Brightspace responde 403, así
+                # que todo estudiante quedaba como "no matriculado" (403 en su
+                # portal). Se pregunta por su propia matrícula en el curso.
+                return await _own_enrollment_role(headers, org_unit_id)
             break
         for it in (data.get("Items") or []):
             if not isinstance(it, dict):
@@ -107,6 +113,23 @@ async def _role_name_in_course(
             break
         bookmark = paging.get("Bookmark")
     return None
+
+
+async def _own_enrollment_role(headers: dict, org_unit_id: int) -> Optional[str]:
+    """Rol del usuario en el curso vía /enrollments/myenrollments/{ou}, que
+    cualquier usuario puede consultar sobre sí mismo. None si no está
+    matriculado (404) o Brightspace no responde."""
+    url = (
+        f"{BRIGHTSPACE_BASE_URL}/d2l/api/lp/{LP_VERSION}"
+        f"/enrollments/myenrollments/{int(org_unit_id)}"
+    )
+    status, data = await _bs_get_cached(url, headers)
+    if status != 200 or not isinstance(data, dict):
+        return None
+    access = data.get("Access") or {}
+    if access.get("IsActive") is False:
+        return None
+    return access.get("ClasslistRoleName") or (data.get("Role") or {}).get("Name") or ""
 
 
 def _is_super_admin_session(sess: Dict[str, Any]) -> bool:
