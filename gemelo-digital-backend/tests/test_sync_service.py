@@ -113,7 +113,8 @@ async def test_classlist_actualiza_y_desactiva_removidos(svc, bs, Session):
     assert r["deactivated_enrollments"] == 1
 
     ana = _all(Session, m.Student, brightspace_user_id=1)[0]
-    assert (ana.display_name, ana.email) == ("Ana María", "ana@x.co")
+    assert ana.display_name == "Ana María"
+    assert ana.email is None  # el correo del estudiante ya no se guarda (no se usa)
     activos = {e.brightspace_user_id: e.is_active for e in _all(Session, m.Enrollment)}
     assert activos == {1: True, 2: False, 3: True}
 

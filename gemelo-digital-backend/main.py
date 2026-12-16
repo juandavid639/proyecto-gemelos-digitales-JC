@@ -96,7 +96,11 @@ async def lifespan(_app: FastAPI):
     """Reemplaza los antiguos @app.on_event("startup"/"shutdown") con el
     mismo orden y semántica: startup → app sirviendo → shutdown."""
     await _startup_usage_tables()
+    # Retención diaria de datos (una vez al día entre todas las tareas).
+    from app.services.retention import retention_loop
+    retention_task = asyncio.create_task(retention_loop())
     yield
+    retention_task.cancel()
     await _shutdown_http_client()
 
 

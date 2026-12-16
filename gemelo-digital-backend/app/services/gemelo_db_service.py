@@ -1,11 +1,13 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
 
 from app.db.models import CourseMetricHistory, Enrollment, Student, StudentCourseMetricSnapshot
 from app.db.session import SessionLocal
+
+_BOGOTA = timezone(timedelta(hours=-5), "America/Bogota")
 
 
 def upsert_course_metric_history(orgUnitId: int, overview: Dict[str, Any]) -> None:
@@ -16,7 +18,9 @@ def upsert_course_metric_history(orgUnitId: int, overview: Dict[str, Any]) -> No
     Extrae avgPct, atRiskPct, coveragePct y totalStudents del dict de overview
     devuelto por build_course_overview o build_course_overview_from_db.
     """
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Día en hora de Colombia (UTC-5, sin horario de verano): antes con el
+    # día UTC la actividad después de las 19:00 contaba para el día siguiente.
+    today = datetime.now(_BOGOTA).strftime("%Y-%m-%d")
 
     # Extraer métricas del overview (soporta ambas formas del dict)
     gradebook = overview.get("courseGradebook") or {}
@@ -206,7 +210,9 @@ def _build_course_overview_from_db_sync(orgUnitId: int) -> dict:
 
         # Edad de los datos: max(updated_at) sobre los snapshots del curso.
         last_sync_at = max((r.updated_at for r in rows if r.updated_at), default=None)
-        last_sync_at_iso = last_sync_at.isoformat() if last_sync_at else None
+        # Con zona explícita: sin ella el navegador lo leía como hora local
+        # y lo mostraba corrido 5 horas.
+        last_sync_at_iso = last_sync_at.replace(tzinfo=timezone.utc).isoformat() if last_sync_at else None
 
         risk_dist = {"alto": 0, "medio": 0, "bajo": 0, "pending": 0}
         students_at_risk = []

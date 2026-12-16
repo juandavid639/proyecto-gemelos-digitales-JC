@@ -28,6 +28,13 @@ engine = create_engine(
     # varios minutos con el timeout TCP del SO. En produccion (misma VPC que
     # RDS) la conexion tarda milisegundos, asi que no afecta.
     connect_args={"connect_timeout": 5},
+    # Varias tareas ECS (hasta 20) comparten el RDS: 5+5 conexiones por tarea
+    # como máximo (antes 5+10), espera corta si el pool está lleno y reciclado
+    # para no reutilizar conexiones que el servidor ya cerró.
+    pool_size=5,
+    max_overflow=5,
+    pool_timeout=10,
+    pool_recycle=1800,
 )
 
 SessionLocal = sessionmaker(

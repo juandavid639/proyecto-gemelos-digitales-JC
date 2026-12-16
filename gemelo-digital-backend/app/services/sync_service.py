@@ -172,10 +172,11 @@ class SyncService:
                     ).scalar_one_or_none()
 
                     if student is None:
+                        # El correo del estudiante no se guarda: no se usa
+                        # en ninguna parte (minimización, Ley 1581).
                         student = Student(
                             brightspace_user_id=brightspace_user_id,
                             display_name=display_name,
-                            email=email,
                         )
                         db.add(student)
                         inserted_students += 1
@@ -183,9 +184,6 @@ class SyncService:
                         changed = False
                         if display_name and student.display_name != display_name:
                             student.display_name = display_name
-                            changed = True
-                        if email and student.email != email:
-                            student.email = email
                             changed = True
                         if changed:
                             updated_students += 1
