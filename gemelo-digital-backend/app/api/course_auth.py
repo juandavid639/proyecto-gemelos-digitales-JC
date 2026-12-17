@@ -11,9 +11,11 @@ dependencies de FastAPI:
   - require_course_staff:  profesor del curso o superadmin.
   - require_course_member: cualquier matriculado en el curso (o superadmin).
 
-Los lectores de coordinación (COORDINATOR_VIEWER_IDS) no pasan por aquí: la
-vista de coordinador les sirve solo el estado guardado (ver
-is_coordinator_viewer_session).
+Los lectores de coordinación (COORDINATOR_VIEWER_IDS o rol
+lector_coordinacion) y los directores de programa no pasan por aquí: la vista
+de coordinador les sirve solo el estado guardado (ver
+is_coordinator_viewer_session / coordinator_scope). Los roles institucionales
+viven en app/services/roles.py.
 
 Fail-closed: sin sesión → 401; sin matrícula en el curso → 403; rol
 desconocido pero matriculado → se trata como estudiante (nunca como
@@ -23,7 +25,7 @@ extra por request es una llamada cacheada.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Request
 
@@ -35,6 +37,7 @@ from app.api.gemelo_admin import (
     _session_from_request, _SUPERADMIN_IDS, _ADMIN_ROLES,
 )
 from app.config import settings
+from app.services import roles as roles_service
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -141,10 +144,77 @@ def _is_super_admin_session(sess: Dict[str, Any]) -> bool:
     return bool((uid and uid in _SUPERADMIN_IDS) or (role in _ADMIN_ROLES))
 
 
-def is_coordinator_viewer_session(sess: Dict[str, Any]) -> bool:
-    """True si la sesión es de un lector de coordinación (y no superadmin)."""
+def session_roles(sess: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Roles institucionales de la sesión: [{role, scope}] de user_roles más
+    lector_coordinacion si el usuario está en COORDINATOR_VIEWER_IDS
+    (compatibilidad). Desde código async conviene llamar antes a
+    ``warm_session_roles`` para que la lectura de la BD vaya en un hilo."""
     uid = str((sess or {}).get("user_id") or "")
-    return bool(uid and uid in _COORDINATOR_VIEWER_IDS and not _is_super_admin_session(sess))
+    if not uid:
+        return []
+    out = roles_service.get_roles_sync(uid)
+    if uid in _COORDINATOR_VIEWER_IDS and not any(r["role"] == roles_service.ROLE_LECTOR for r in out):
+        out.append({"role": roles_service.ROLE_LECTOR, "scope": None})
+    return out
+
+
+async def warm_session_roles(sess: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Carga (en un hilo) los roles de la sesión en la caché de 60 s."""
+    await roles_service.get_roles((sess or {}).get("user_id"))
+    return session_roles(sess)
+
+
+def _role_names(sess: Dict[str, Any]) -> set:
+    return {r.get("role") for r in session_roles(sess)}
+
+
+def is_coordinator_viewer_session(sess: Dict[str, Any]) -> bool:
+    """True si la sesión es de un lector de coordinación o de un director de
+    programa (y no superadmin): ven el panel solo con datos guardados. El
+    director además queda limitado a su alcance (coordinator_scope)."""
+    if not str((sess or {}).get("user_id") or "") or _is_super_admin_session(sess or {}):
+        return False
+    return bool(_role_names(sess) & {roles_service.ROLE_LECTOR, roles_service.ROLE_DIRECTOR})
+
+
+def coordinator_scope(sess: Dict[str, Any]) -> Optional[Dict[str, List[str]]]:
+    """Alcance del lector en el panel de coordinación: None = todos los
+    cursos guardados (lector); dict = solo los cursos de esas áreas/categorías
+    (director de programa). Solo tiene sentido si is_coordinator_viewer_session."""
+    roles = session_roles(sess)
+    if any(r["role"] == roles_service.ROLE_LECTOR for r in roles):
+        return None
+    return roles_service.merge_scopes(
+        r.get("scope") for r in roles if r["role"] == roles_service.ROLE_DIRECTOR
+    )
+
+
+def is_vicerrectoria_only_session(sess: Dict[str, Any]) -> bool:
+    """Vicerrectoría sin otro rol que dé acceso al panel de coordinación: no
+    ve datos individuales de estudiantes (solo el tablero institucional)."""
+    if _is_super_admin_session(sess or {}):
+        return False
+    names = _role_names(sess)
+    return roles_service.ROLE_VICERRECTORIA in names and not (
+        names & {roles_service.ROLE_LECTOR, roles_service.ROLE_DIRECTOR}
+    )
+
+
+def institutional_access(sess: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Acceso al tablero institucional: {"scope": None} (todo) para superadmin
+    y vicerrectoría; {"scope": {...}} para el director de programa; None si no
+    tiene acceso."""
+    if _is_super_admin_session(sess or {}):
+        return {"scope": None}
+    roles = session_roles(sess)
+    names = {r["role"] for r in roles}
+    if roles_service.ROLE_VICERRECTORIA in names:
+        return {"scope": None}
+    if roles_service.ROLE_DIRECTOR in names:
+        return {"scope": roles_service.merge_scopes(
+            r.get("scope") for r in roles if r["role"] == roles_service.ROLE_DIRECTOR
+        )}
+    return None
 
 
 async def get_course_access(request: Request, org_unit_id: int) -> Dict[str, Any]:

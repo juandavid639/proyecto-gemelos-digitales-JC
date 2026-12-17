@@ -288,10 +288,6 @@ export function exportCourseReport(studentRows, courseInfo, overview, thresholds
     CESA · Visor de desempeño estudiantil ${APP_VERSION} · Reporte generado automáticamente
   </div>
 
-  <script>
-    // Auto-open print dialog after load (user can cancel)
-    setTimeout(() => { window.print(); }, 400);
-  </script>
 </body>
 </html>`;
 
@@ -302,6 +298,9 @@ export function exportCourseReport(studentRows, courseInfo, overview, thresholds
   }
   w.document.write(html);
   w.document.close();
+  // La impresión se dispara desde aquí: la ventana hereda la CSP de la app
+  // (script-src 'self') y un <script> en línea dentro del reporte no correría.
+  setTimeout(() => { try { w.print(); } catch { /* ventana cerrada */ } }, 400);
 }
 
 /**
@@ -650,12 +649,6 @@ export function exportInstitutionalFeedbackPdf({
     Este documento es de uso académico interno y contiene información confidencial del estudiante.
   </div>
 
-  <script>
-    // Esperar a que carguen imágenes (logo) antes de imprimir
-    function startPrint() { setTimeout(function() { window.print(); }, 250); }
-    if (document.readyState === "complete") { startPrint(); }
-    else { window.addEventListener("load", startPrint); }
-  </script>
 </body>
 </html>`;
 
@@ -666,6 +659,10 @@ export function exportInstitutionalFeedbackPdf({
   }
   w.document.write(html);
   w.document.close();
+  // Imprimir cuando carguen las imágenes (logo); sin <script> en línea por la CSP.
+  const startPrint = () => setTimeout(() => { try { w.print(); } catch { /* ventana cerrada */ } }, 250);
+  if (w.document.readyState === "complete") startPrint();
+  else w.addEventListener("load", startPrint);
 }
 
 function escapeHtml(s) {

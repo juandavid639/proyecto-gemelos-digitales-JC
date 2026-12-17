@@ -52,7 +52,7 @@ function today() {
 export default function CoordinatorDashboard({ onClose }) {
   useEffect(() => { injectStyles(); }, []);
   const navigate = useNavigate();
-  const { logout, authUser, isCoordinatorViewer } = useAuth();
+  const { logout, authUser, isCoordinatorViewer, isProgramDirector, canSeeInstitutional } = useAuth();
   // Lector de coordinación: solo datos guardados (el servidor no recalcula
   // para él), sin vista docente ni regenerar el informe.
   const readOnly = isCoordinatorViewer;
@@ -359,6 +359,11 @@ export default function CoordinatorDashboard({ onClose }) {
           <button type="button" className="btn btn-primary" onClick={() => navigate("/")} style={{ padding: "7px 12px", fontSize: 12 }}>
             Inicio
           </button>
+          {canSeeInstitutional && (
+            <button type="button" className="btn" onClick={() => navigate("/institucional")} style={{ padding: "7px 12px", fontSize: 12 }}>
+              Tablero institucional
+            </button>
+          )}
           {!readOnly && (
             <button type="button" className="btn" onClick={onClose ? onClose : () => navigate("/dashboard")} style={{ padding: "7px 12px", fontSize: 12 }}>
               Vista docente
@@ -388,7 +393,10 @@ export default function CoordinatorDashboard({ onClose }) {
             marginBottom: 16, padding: "12px 16px", fontSize: 13, lineHeight: 1.5,
             background: "var(--brand-light)", border: "1px solid var(--border)", color: "var(--text)",
           }}>
-            <strong>Vista de solo lectura.</strong> Ves todos los cursos de cada período con el último estado guardado.
+            <strong>Vista de solo lectura.</strong>{" "}
+            {isProgramDirector
+              ? "Ves los cursos de las áreas y categorías de tu programa con el último estado guardado."
+              : "Ves todos los cursos de cada período con el último estado guardado."}
             Los períodos y cursos sin datos aparecen cuando el administrador los consulta.
           </div>
         )}

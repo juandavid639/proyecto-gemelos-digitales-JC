@@ -127,6 +127,32 @@ def load_semester_courses(semester_id: int) -> Optional[Dict[str, Any]]:
         return None
 
 
+def load_all_semester_courses() -> Dict[int, Dict[str, Any]]:
+    """{semesterId: lista guardada} de TODOS los semestres guardados (una
+    lectura). La usan los lectores/directores para saber qué cursos existen
+    y el tablero institucional para las áreas disponibles."""
+    out: Dict[int, Dict[str, Any]] = {}
+    try:
+        from app.db.models import CoordinatorSemesterCourses
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            for row in db.query(CoordinatorSemesterCourses).all():
+                try:
+                    data = json.loads(row.data)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(data, dict):
+                    out[int(row.semester_id)] = data
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("coordinator store: no se pudieron leer los semestres guardados (%s)", e)
+        return {}
+    return out
+
+
 def list_semesters() -> List[Dict[str, Any]]:
     """[{id, code, name}] de los semestres con lista guardada, más reciente primero."""
     out: List[Dict[str, Any]] = []

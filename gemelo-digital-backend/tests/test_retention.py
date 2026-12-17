@@ -26,5 +26,5 @@ def test_si_falla_libera_para_reintentar(monkeypatch):
 
 def test_reglas_solo_tablas_fijas():
     tablas = {t for t, _, _ in retention.RETENTION_RULES}
-    assert tablas == {"sync_runs", "sync_errors", "login_events", "bug_reports", "assistant_feedback"}
+    assert tablas == {"sync_runs", "sync_errors", "login_events", "bug_reports", "assistant_feedback", "access_log"}
     assert all(d >= 30 for _, _, d in retention.RETENTION_RULES)

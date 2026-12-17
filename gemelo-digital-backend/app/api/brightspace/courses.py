@@ -57,9 +57,11 @@ async def brightspace_semesters(
 
     # Lector de coordinación: su token no lee la estructura institucional; se
     # le muestran los períodos cuya lista de cursos ya guardó el superadmin.
-    from app.api.course_auth import is_coordinator_viewer_session
+    from app.api.course_auth import is_coordinator_viewer_session, warm_session_roles
     from app.api.gemelo_admin import _session_from_request
-    if is_coordinator_viewer_session(_session_from_request(request) or {}):
+    _sess = _session_from_request(request) or {}
+    await warm_session_roles(_sess)
+    if is_coordinator_viewer_session(_sess):
         import asyncio
         from app.services import coordinator_summary_store as store
         items = await asyncio.to_thread(store.list_semesters)

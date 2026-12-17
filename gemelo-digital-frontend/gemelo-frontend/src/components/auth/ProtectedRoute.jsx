@@ -28,7 +28,9 @@ export default function ProtectedRoute({ children, allowedRoles }) {
       // Redirect to home (role selector) for dual-role, or to their single view
       const home = allRoles.includes("coordinator") && !allRoles.includes("instructor")
         ? "/coordinator"
-        : (allRoles.includes("student") ? "/portal" : "/dashboard");
+        : allRoles.includes("institutional") && !allRoles.includes("instructor")
+          ? "/institucional"
+          : (allRoles.includes("student") ? "/portal" : "/dashboard");
       return <Navigate to={isDualRole ? "/" : home} replace />;
     }
   }

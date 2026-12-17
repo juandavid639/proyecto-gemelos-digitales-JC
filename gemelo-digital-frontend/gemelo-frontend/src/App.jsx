@@ -18,6 +18,7 @@ const StudentPortal = lazy(() => import("./pages/StudentPortal"));
 const CoordinatorDashboard = lazy(() => import("./pages/CoordinatorDashboard"));
 const LearningOutcomesAdmin = lazy(() => import("./pages/LearningOutcomesAdmin"));
 const AdminPanel = lazy(() => import("./pages/AdminPanel"));
+const InstitutionalDashboard = lazy(() => import("./pages/InstitutionalDashboard"));
 
 // Suspense fallback — usa el loader CESA compartido
 function PageLoader() {
@@ -25,10 +26,22 @@ function PageLoader() {
 }
 
 function AppRoutes() {
-  const { authUser, authChecked, isDualRole, isStudent, isSuperAdmin, isInstructor, isCoordinatorViewer } = useAuth();
-  // Lector de coordinación sin curso propio como profesor: su inicio es el panel.
+  const {
+    authUser, authChecked, isDualRole, isStudent, isSuperAdmin, isInstructor,
+    isCoordinatorViewer, isVicerrectoria, canSeeInstitutional,
+  } = useAuth();
+  // Lector de coordinación o director de programa sin curso propio como
+  // profesor: su inicio es el panel (de solo lectura).
   const coordinatorOnly = isCoordinatorViewer && !isInstructor && !isSuperAdmin;
-  const singleHome = coordinatorOnly ? "/coordinator" : (isStudent ? "/portal" : "/dashboard");
+  // Vicerrectoría sin curso propio como profesor: su inicio es el tablero
+  // institucional (sin datos individuales de estudiantes).
+  const institutionalOnly = isVicerrectoria && !coordinatorOnly && !isInstructor && !isSuperAdmin && !isCoordinatorViewer;
+  const singleHome = coordinatorOnly
+    ? "/coordinator"
+    : institutionalOnly ? "/institucional" : (isStudent ? "/portal" : "/dashboard");
+  // Selector de inicio: doble rol, superadmin o profesor con rol institucional.
+  const showRoleHome = (isDualRole || isSuperAdmin || (canSeeInstitutional && isInstructor))
+    && !coordinatorOnly && !institutionalOnly;
 
   if (!authChecked) return <PageLoader />;
   if (!authUser) return <LoginScreen />;
@@ -87,6 +100,18 @@ function AppRoutes() {
           }
         />
 
+        {/* Tablero institucional (superadmin, vicerrectoría, director de programa) */}
+        <Route
+          path="/institucional"
+          element={
+            <ProtectedRoute allowedRoles={["institutional"]}>
+              <ErrorBoundary sectionName="Tablero institucional">
+                <InstitutionalDashboard />
+              </ErrorBoundary>
+            </ProtectedRoute>
+          }
+        />
+
         {/* Student portal */}
         <Route
           path="/portal/*"
@@ -106,7 +131,7 @@ function AppRoutes() {
         <Route
           path="/"
           element={
-            (isDualRole || isSuperAdmin) && !coordinatorOnly
+            showRoleHome
               ? <RoleHome />
               : <Navigate to={singleHome} replace />
           }
@@ -116,7 +141,7 @@ function AppRoutes() {
         <Route
           path="*"
           element={
-            (isDualRole || isSuperAdmin) && !coordinatorOnly
+            showRoleHome
               ? <Navigate to="/" replace />
               : <Navigate to={singleHome} replace />
           }

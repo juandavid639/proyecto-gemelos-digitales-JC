@@ -264,6 +264,10 @@ export async function apiPut(path, body, opts = {}) {
   return request("PUT", path, { body, headers: opts.headers, signal: opts.signal });
 }
 
+export async function apiDelete(path, opts = {}) {
+  return request("DELETE", path, { headers: opts.headers, signal: opts.signal });
+}
+
 // ── Cache SWR-lite: TTL + dedup de requests en vuelo ─────────────────────────
 // Evita que CourseContext y TeacherDashboard dupliquen las mismas llamadas GET.
 const _apiCache = new Map(); // path -> { ts, data }

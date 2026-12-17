@@ -313,6 +313,46 @@ class AssistantFeedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
 
 
+class UserRole(Base):
+    """Rol institucional asignado por el superadmin (ver app/services/roles.py)."""
+    __tablename__ = "user_roles"
+    __table_args__ = (UniqueConstraint("user_id", "role", name="uq_user_role"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(50), index=True)
+    role: Mapped[str] = mapped_column(String(40))   # director_programa | vicerrectoria | lector_coordinacion
+    scope: Mapped[str | None] = mapped_column(Text, nullable=True)   # JSON {"areas": [...], "categories": [...]}
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    granted_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AccessLog(Base):
+    """Quién consultó datos de qué estudiante/curso (trazabilidad, Ley 1581)."""
+    __tablename__ = "access_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    user_role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    org_unit_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    student_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(80))
+    path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class UsageQuota(Base):
+    """Contador diario por usuario y tipo (ia, voz), compartido entre tareas."""
+    __tablename__ = "usage_quota"
+
+    user_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class AiJob(Base):
     """Reserva de una generación de IA en curso, compartida entre tareas ECS
     (ver app/services/job_lease.py). Se borra al terminar bien; con error

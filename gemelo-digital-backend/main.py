@@ -32,7 +32,8 @@ from app.api.lti_keys import get_jwks
 from app.api import lti
 from app.api import admin as admin_api
 from app.security import SESSION_SECRET, require_debug_enabled
-from app.rate_limit import limiter, session_key
+from app.rate_limit import limiter
+from app.services.quota import daily_quota
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -161,6 +162,33 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 
 app.add_middleware(CsrfOriginMiddleware, allowed=ALLOWED_ORIGINS)
+
+
+class AccessLogMiddleware(BaseHTTPMiddleware):
+    """Registra quién consultó datos de qué curso/estudiante (Ley 1581).
+    Solo rutas que sirven datos personales (app/services/access_log.py);
+    la escritura es asíncrona y nunca afecta la respuesta."""
+    async def dispatch(self, request: StarletteRequest, call_next):
+        response = await call_next(request)
+        if request.method in ("GET", "POST"):
+            from app.services import access_log
+            hit = access_log.match(request.url.path)
+            if hit:
+                try:
+                    from app.api.gemelo_admin import _session_from_request
+                    sess = _session_from_request(request) or {}
+                except Exception:  # noqa: BLE001
+                    sess = {}
+                action, ou, uid = hit
+                access_log.record(
+                    user_id=str(sess.get("user_id") or "") or None,
+                    user_role=sess.get("role") or None,
+                    action=action, org_unit_id=ou, student_id=uid,
+                    path=request.url.path, status=response.status_code,
+                )
+        return response
+
+app.add_middleware(AccessLogMiddleware)
 
 # Request-id (último add = middleware más externo): cabecera X-Request-ID en
 # cada respuesta y prefijo [rid=...] en los logs de la app.
@@ -367,8 +395,7 @@ ELEVENLABS_MODEL    = settings.elevenlabs_model
 
 @app.post("/speech/tts")
 @limiter.limit("30/minute")
-@limiter.limit("400/day", key_func=session_key)
-async def speech_tts(request: Request):
+async def speech_tts(request: Request, _quota: None = Depends(daily_quota("voz_tts"))):
     """
     Convierte texto a audio usando ElevenLabs TTS.
     Body: { "text": "...", "voice_id": "..." (opcional) }
@@ -435,8 +462,7 @@ async def speech_tts(request: Request):
 
 @app.post("/speech/stt")
 @limiter.limit("30/minute")
-@limiter.limit("300/day", key_func=session_key)
-async def speech_stt(request: Request):
+async def speech_stt(request: Request, _quota: None = Depends(daily_quota("voz_stt"))):
     """
     Convierte audio a texto usando ElevenLabs STT.
     Body: multipart/form-data con campo "audio" (WebM/WAV/MP3)

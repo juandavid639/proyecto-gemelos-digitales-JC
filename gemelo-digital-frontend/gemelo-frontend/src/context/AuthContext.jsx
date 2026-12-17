@@ -150,13 +150,32 @@ export function AuthProvider({ children }) {
           // "coordinator" se suma a appRoles solo para las rutas; no cuenta
           // como segundo rol del selector.
           const isCoordinatorViewer = data.coordinator_viewer === true;
+          // Roles institucionales (tabla user_roles): director de programa
+          // (panel de coordinación de solo lectura limitado a su alcance) y
+          // vicerrectoría (solo el tablero institucional agregado).
+          const institutionalRoles = Array.isArray(data.roles) ? data.roles : [];
+          const hasInstRole = (name) => institutionalRoles.some((r) => r?.role === name);
+          const isProgramDirector = hasInstRole("director_programa");
+          const isVicerrectoria = hasInstRole("vicerrectoria");
+          const canSeeInstitutional = isSuperAdmin || isProgramDirector || isVicerrectoria;
+          // "coordinator" e "institutional" se suman a appRoles solo para las
+          // rutas; no cuentan como segundo rol del selector.
+          const routeRoles = [
+            ...appRoles,
+            ...(isCoordinatorViewer ? ["coordinator"] : []),
+            ...(canSeeInstitutional ? ["institutional"] : []),
+          ];
           const user = {
             ...data,
             all_roles: allRolesRaw,
             appRole: primaryRole,
-            appRoles: isCoordinatorViewer ? [...appRoles, "coordinator"] : appRoles, // ["instructor", "student"] for dual-role users
+            appRoles: routeRoles, // ["instructor", "student"] for dual-role users
             isDualRole: appRoles.length > 1,
             isCoordinatorViewer,
+            institutionalRoles,
+            isProgramDirector,
+            isVicerrectoria,
+            canSeeInstitutional,
             isInstructor: appRoles.includes("instructor"),
             isStudent: appRoles.includes("student"),
             isSuperAdmin,
@@ -238,6 +257,10 @@ export function AuthProvider({ children }) {
     isStudent: authUser?.isStudent ?? false,
     isSuperAdmin: authUser?.isSuperAdmin ?? false,
     isCoordinatorViewer: authUser?.isCoordinatorViewer ?? false,
+    isProgramDirector: authUser?.isProgramDirector ?? false,
+    isVicerrectoria: authUser?.isVicerrectoria ?? false,
+    canSeeInstitutional: authUser?.canSeeInstitutional ?? false,
+    institutionalRoles: authUser?.institutionalRoles || [],
     logout,
     showTutorial,
     setShowTutorial,

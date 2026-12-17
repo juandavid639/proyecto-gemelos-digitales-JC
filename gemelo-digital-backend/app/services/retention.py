@@ -11,6 +11,8 @@ Plazos (Ley 1581 de 2012: conservar datos personales solo lo necesario):
 - login_events: 13 meses (estadísticas de uso de un año + margen).
 - bug_reports y assistant_feedback: 12 meses.
 - ai_jobs con error: 1 día.
+- access_log (quién consultó datos de estudiantes): 13 meses.
+- usage_quota (cuotas diarias): 7 días.
 - students.email: se vacía (no se usa en ninguna parte).
 """
 from __future__ import annotations
@@ -32,6 +34,7 @@ RETENTION_RULES = (
     ("login_events", "logged_in_at", 395),
     ("bug_reports", "ts", 365),
     ("assistant_feedback", "created_at", 365),
+    ("access_log", "ts", 395),
 )
 
 
@@ -63,6 +66,13 @@ def run_retention() -> Dict[str, int]:
                 {"cut": now - timedelta(days=1)},
             )
             out["ai_jobs"] = res.rowcount or 0
+        if "usage_quota" in existing:
+            # Contadores diarios: solo sirven el día en curso.
+            res = db.execute(
+                text("DELETE FROM usage_quota WHERE day < :d"),
+                {"d": (now - timedelta(days=7)).strftime("%Y-%m-%d")},
+            )
+            out["usage_quota"] = res.rowcount or 0
         if "students" in existing:
             res = db.execute(text("UPDATE students SET email = NULL WHERE email IS NOT NULL"))
             out["students_email"] = res.rowcount or 0

@@ -13,6 +13,7 @@ import { apiGet } from "../utils/api";
 import { downloadCsv } from "../utils/export";
 import CesaLoader from "../components/ui/CesaLoader";
 import AiAdminTools from "./admin/AiAdminTools";
+import InstitutionalRolesAdmin from "./admin/InstitutionalRolesAdmin";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Panel de Administración — uso de la plataforma
@@ -469,6 +470,8 @@ export default function AdminPanel() {
             </div>
 
             <AiAdminTools />
+
+            <InstitutionalRolesAdmin />
           </>
         )}
       </main>

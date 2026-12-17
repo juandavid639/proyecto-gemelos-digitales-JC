@@ -45,6 +45,7 @@ def client(monkeypatch):
     guardados = {}
     monkeypatch.setattr(gc.summary_store, "save_semester_courses", lambda sid, data: guardados.__setitem__(int(sid), data))
     monkeypatch.setattr(gc.summary_store, "load_semester_courses", lambda sid: guardados.get(int(sid)))
+    monkeypatch.setattr(gc.summary_store, "load_all_semester_courses", lambda: dict(guardados))
     app = FastAPI()
     app.include_router(gc.router)
     return TestClient(app)
@@ -158,7 +159,13 @@ def test_lector_ve_la_lista_que_guardo_el_superadmin_sin_brightspace(client, mon
     assert [c["id"] for c in r.json()["items"]] == ["29120", "30001", "30002"]
 
 
+def _guardar_lista_como_superadmin(client, monkeypatch):
+    monkeypatch.setattr(gc, "_session_from_request", lambda r: {"user_id": "1", "role": "Super Administrator"})
+    assert client.get("/coordinator/courses?semesterId=45558").json()["count"] == 3
+
+
 def test_lector_en_lote_solo_recibe_lo_guardado(client, monkeypatch, viewer_ids):
+    _guardar_lista_como_superadmin(client, monkeypatch)
     llamadas = []
 
     async def fake_summary(src, ou, **kw):
@@ -174,6 +181,7 @@ def test_lector_en_lote_solo_recibe_lo_guardado(client, monkeypatch, viewer_ids)
 
 
 def test_lector_en_resumen_de_curso_solo_recibe_lo_guardado(client, monkeypatch, viewer_ids):
+    _guardar_lista_como_superadmin(client, monkeypatch)
     llamadas = []
 
     async def fake_summary(src, ou, **kw):

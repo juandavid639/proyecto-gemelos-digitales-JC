@@ -37,6 +37,18 @@ def _sin_postgres_para_resumenes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _roles_sin_postgres(monkeypatch):
+    """Los roles institucionales (user_roles) nunca se leen de la BD real:
+    por defecto nadie tiene roles; los tests que los necesitan parchean
+    roles._load_from_db. La caché empieza vacía."""
+    from app.services import roles
+    monkeypatch.setattr(roles, "_load_from_db", lambda uid: [])
+    roles.clear_cache()
+    yield
+    roles.clear_cache()
+
+
+@pytest.fixture(autouse=True)
 def _caches_gemelo_limpias():
     """Los cachés en memoria de GemeloService (índices de RA, datos por
     curso, memo de notas por estudiante) empiezan vacíos en cada test: los

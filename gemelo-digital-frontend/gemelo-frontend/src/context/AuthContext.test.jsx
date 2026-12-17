@@ -52,6 +52,10 @@ function Sonda() {
       <span data-testid="instructor">{String(a.isInstructor)}</span>
       <span data-testid="student">{String(a.isStudent)}</span>
       <span data-testid="superadmin">{String(a.isSuperAdmin)}</span>
+      <span data-testid="viewer">{String(a.isCoordinatorViewer)}</span>
+      <span data-testid="director">{String(a.isProgramDirector)}</span>
+      <span data-testid="vice">{String(a.isVicerrectoria)}</span>
+      <span data-testid="institutional">{String(a.canSeeInstitutional)}</span>
       <span data-testid="ou">{String(a.initialOrgUnitId)}</span>
       <span data-testid="tutorial">{String(a.showTutorial)}</span>
       <button onClick={() => a.logout()}>salir</button>
@@ -210,6 +214,38 @@ describe("detección de roles", () => {
     await esperarChequeo();
     expect(txt("role")).toBe("instructor");
     expect(txt("superadmin")).toBe("false");
+  });
+
+  it("director de programa: lector de coordinación + tablero institucional", async () => {
+    rutas["/auth/me"] = {
+      ...ME_OK, coordinator_viewer: true,
+      roles: [{ role: "director_programa", scope: { areas: ["FIN"], categories: [] } }],
+    };
+    montar();
+    await esperarChequeo();
+    expect(txt("viewer")).toBe("true");
+    expect(txt("director")).toBe("true");
+    expect(txt("vice")).toBe("false");
+    expect(txt("institutional")).toBe("true");
+    expect(txt("roles").split(",")).toEqual(expect.arrayContaining(["coordinator", "institutional"]));
+    expect(txt("dual")).toBe("false");
+  });
+
+  it("vicerrectoría: solo tablero institucional, sin panel de coordinación", async () => {
+    rutas["/auth/me"] = { ...ME_OK, coordinator_viewer: false, roles: [{ role: "vicerrectoria", scope: null }] };
+    montar();
+    await esperarChequeo();
+    expect(txt("vice")).toBe("true");
+    expect(txt("institutional")).toBe("true");
+    expect(txt("roles").split(",")).not.toContain("coordinator");
+    expect(txt("roles").split(",")).toContain("institutional");
+  });
+
+  it("sin roles institucionales no hay tablero institucional", async () => {
+    montar();
+    await esperarChequeo();
+    expect(txt("institutional")).toBe("false");
+    expect(txt("roles").split(",")).not.toContain("institutional");
   });
 
   it("rol desconocido → estudiante (fail-closed)", async () => {

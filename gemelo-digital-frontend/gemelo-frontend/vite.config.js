@@ -1,11 +1,44 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { visualizer } from "rollup-plugin-visualizer";
+import { loadEnv } from "vite";
+
+// Content-Security-Policy del frontend publicado (S3/CloudFront). Solo en el
+// build: en desarrollo Vite usa scripts en línea y websockets (HMR).
+// frame-ancestors no aplica en <meta>; lo pone el backend.
+function cspPlugin(mode) {
+  const env = loadEnv(mode, process.cwd(), "");
+  let api = "";
+  try { api = env.VITE_API_BASE_URL ? new URL(env.VITE_API_BASE_URL).origin : ""; } catch { api = ""; }
+  const csp = [
+    "default-src 'self'",
+    "script-src 'self'",
+    // estilos en línea: injectStyles() crea <style> en tiempo de ejecución
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: data:",
+    `connect-src 'self' ${api}`.trim(),
+    "frame-src https://www.youtube.com https://*.sharepoint.com https://1drv.ms https://cesa.brightspace.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+  return {
+    name: "gemelo-csp",
+    apply: "build",
+    transformIndexHtml(html) {
+      return html.replace("<head>", `<head>
+    <meta http-equiv="Content-Security-Policy" content="${csp}" />`);
+    },
+  };
+}
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
+    cspPlugin(mode),
     // Análisis del bundle: `ANALYZE=1 npm run build` genera dist/stats.html
     // con el treemap de qué pesa cada dependencia. No afecta el build normal.
     process.env.ANALYZE
@@ -52,4 +85,4 @@ export default defineConfig({
   test: {
     setupFiles: ["./vitest.setup.js"],
   },
-})
+}))

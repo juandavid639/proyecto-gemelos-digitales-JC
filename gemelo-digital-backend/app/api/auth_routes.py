@@ -396,8 +396,11 @@ async def auth_me(request: Request):
     (El query param ?sid= se eliminó: filtraba el session id en logs,
     historial y referrers.)
     """
-    def _session_response(session: dict, method: str) -> JSONResponse:
-        from app.api.course_auth import is_coordinator_viewer_session
+    async def _session_response(session: dict, method: str) -> JSONResponse:
+        from app.api.course_auth import is_coordinator_viewer_session, warm_session_roles
+        # Roles institucionales (user_roles + COORDINATOR_VIEWER_IDS): el
+        # frontend decide con ellos a qué página entra el usuario.
+        roles = await warm_session_roles(session)
         return JSONResponse({
             "authenticated": True,
             "user_id":    session.get("user_id"),
@@ -405,7 +408,9 @@ async def auth_me(request: Request):
             "user_email": session.get("user_email"),
             "role":       session.get("role"),
             "all_roles":  session.get("all_roles") or [],
+            # True para el lector de coordinación y el director de programa.
             "coordinator_viewer": is_coordinator_viewer_session(session),
+            "roles":      [{"role": r.get("role"), "scope": r.get("scope")} for r in roles],
             "iat":        session.get("iat"),
             "auth_method": method,
         })
@@ -417,23 +422,14 @@ async def auth_me(request: Request):
         if sid_from_header:
             session = get_session(sid_from_header)
             if session:
-                return _session_response(session, "bearer")
+                return await _session_response(session, "bearer")
 
     # 3. Cookie OAuth session
     sid = _get_session_id(request)
     if sid:
         session = get_session(sid)
         if session:
-            return JSONResponse({
-                "authenticated": True,
-                "user_id":    session.get("user_id"),
-                "user_name":  session.get("user_name"),
-                "user_email": session.get("user_email"),
-                "role":       session.get("role"),
-                "all_roles":  session.get("all_roles") or [],
-                "iat":        session.get("iat"),
-                "auth_method": "oauth",
-            })
+            return await _session_response(session, "oauth")
 
     # 3. LTI session fallback (no tiene access_token, pero confirma identidad)
     from app.api import lti as _lti

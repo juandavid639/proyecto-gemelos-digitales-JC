@@ -21,7 +21,8 @@ from app.api.course_auth import require_course_member, require_course_staff
 from app.api.gemelo_coordinator import _source_for
 from app.api.gemelo_shared import get_service
 from app.config import settings
-from app.rate_limit import limiter, session_key
+from app.rate_limit import limiter
+from app.services.quota import daily_quota
 from app.services import ai_store
 from app.services import course_assistant as ca
 from app.services.assistant_tools import CourseTools
@@ -61,13 +62,13 @@ def _ra_provider(request: Request, svc: GemeloService, orgUnitId: int, access: D
 
 @router.post("/course/{orgUnitId}/assistant")
 @limiter.limit("20/minute")
-@limiter.limit("150/day", key_func=session_key)
 async def course_assistant(
     request: Request,
     orgUnitId: int,
     body: AssistantIn,
     svc: GemeloService = Depends(get_service),
     access: Dict[str, Any] = Depends(require_course_staff),
+    _quota: None = Depends(daily_quota("ia_curso")),  # tope diario por usuario (todas las tareas)
 ):
     """Responde una pregunta sobre el curso con los datos del Gemelo."""
     if not settings.anthropic_api_key:
@@ -138,13 +139,13 @@ async def course_ai_summary(
 #|---------- Asistente para estudiantes ----------|
 @router.post("/student/course/{orgUnitId}/assistant")
 @limiter.limit("10/minute")
-@limiter.limit("60/day", key_func=session_key)
 async def student_assistant(
     request: Request,
     orgUnitId: int,
     body: AssistantIn,
     svc: GemeloService = Depends(get_service),
     access: Dict[str, Any] = Depends(require_course_member),
+    _quota: None = Depends(daily_quota("ia_estudiante")),
 ):
     """Asistente para el estudiante: solo con SUS datos del curso."""
     if not settings.anthropic_api_key:

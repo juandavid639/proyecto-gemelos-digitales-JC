@@ -4,7 +4,7 @@ import {
   Search, GraduationCap, Presentation, Eye, LayoutGrid, LogOut,
   Sparkles, ArrowRight, Users, BookOpen, TrendingUp, ShieldCheck, X, Loader2,
   Ban, ExternalLink, Crown, Clock, ChevronDown, ChevronUp, Filter, Megaphone, Send,
-  Target, ListChecks, Activity,
+  Target, ListChecks, Activity, Landmark,
 } from "lucide-react";
 import { useAuth } from "../context/useAuth";
 import { apiGet, apiPost } from "../utils/api";
@@ -116,7 +116,13 @@ const SectionHeader = React.memo(function SectionHeader({ Icon, title, count, va
 export default function RoleHome() {
   useEffect(() => { injectStyles(); }, []);
 
-  const { authUser, logout, isInstructor, isStudent, isDualRole, isSuperAdmin } = useAuth();
+  const {
+    authUser, logout, isInstructor, isStudent, isDualRole, isSuperAdmin,
+    canSeeInstitutional, isProgramDirector, isVicerrectoria, isCoordinatorViewer,
+  } = useAuth();
+  // Vicerrectoría sin otro rol de coordinación: el backend le niega el panel
+  // de coordinación (datos individuales), así que no se pide el global.
+  const vicerrectoriaOnly = isVicerrectoria && !isSuperAdmin && !isCoordinatorViewer;
   const navigate = useNavigate();
   const firstName = (authUser?.user_name || "").split(" ")[0] || "Usuario";
 
@@ -605,8 +611,35 @@ export default function RoleHome() {
         </div>
         )}
 
+        {/* ── Tablero institucional (superadmin, vicerrectoría, director de programa) ── */}
+        {canSeeInstitutional && (
+          <section className="home-panel" style={{ marginBottom: 24 }} aria-labelledby="home-institutional-title">
+            <div className="section-header-v2">
+              <div className="section-header-icon-wrap">
+                <Landmark size={22} strokeWidth={2.2} />
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div id="home-institutional-title" className="section-header-title">Tablero institucional</div>
+                <div className="section-header-count">
+                  {isProgramDirector && !isSuperAdmin
+                    ? "Agregados de las áreas de tu programa"
+                    : "Agregados por área y categoría · sin datos individuales"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => navigate("/institucional")}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", fontSize: 12 }}
+              >
+                Abrir tablero <ArrowRight size={14} strokeWidth={2.4} />
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* ── Global de cursos/semestre (profesor, coordinador o superadmin) ── */}
-        {(isInstructor || isSuperAdmin) && semesters.length > 0 && (
+        {(isInstructor || isSuperAdmin) && !vicerrectoriaOnly && semesters.length > 0 && (
           <div style={{ marginBottom: 24 }}>
             <Suspense fallback={null}>
               <GlobalOverviewPanel
