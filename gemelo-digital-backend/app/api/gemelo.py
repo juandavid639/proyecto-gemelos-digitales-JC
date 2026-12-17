@@ -1001,6 +1001,7 @@ from app.api.gemelo_course_health import router as _course_health_router
 from app.api.gemelo_roles import router as _roles_router
 from app.api.gemelo_institutional import router as _institutional_router
 from app.api.gemelo_audit import router as _audit_router
+from app.api.gemelo_user_access import router as _user_access_router
 
 router.include_router(_outcomes_router)
 router.include_router(_debug_router)
@@ -1016,3 +1017,4 @@ router.include_router(_course_health_router)
 router.include_router(_roles_router)
 router.include_router(_institutional_router)
 router.include_router(_audit_router)
+router.include_router(_user_access_router)

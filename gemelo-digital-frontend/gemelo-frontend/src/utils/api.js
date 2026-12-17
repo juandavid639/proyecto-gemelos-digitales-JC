@@ -1,3 +1,4 @@
+import { markBlocked } from "./accountBlock";
 const API_BASE_URL = (
   import.meta.env?.VITE_API_BASE_URL ||
   import.meta.env?.VITE_GEMELO_BASE_URL ||
@@ -171,6 +172,8 @@ async function _throwApiError(res, path, sid) {
     typeof errBody === "string"
       ? errBody
       : errBody?.detail || errBody?.message || errBody?.error || JSON.stringify(errBody);
+  // Cuenta bloqueada/suspendida por el administrador: se avisa en el login.
+  if (res.status === 401 && errBody && errBody.error === "cuenta_bloqueada") markBlocked(errBody);
   // Solo si la llamada iba autenticada: sin sid no hay sesión que invalidar
   if (res.status === 401 && sid) _notifyUnauthorized({ path, status: 401 });
   throw new ApiError(`HTTP ${res.status} - ${String(msg).slice(0, 600)}`, res.status, errBody);

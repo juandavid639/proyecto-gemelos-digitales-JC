@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { BLOCK_KEY, blockMessage, readBlocked } from "../../utils/accountBlock";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { injectStyles } from "../../styles/global";
 import { apiUrl, setSessionId } from "../../utils/api";
@@ -58,6 +59,13 @@ export default function LoginScreen({ orgUnitId }) {
   // "Completar sesion" de inmediato (inicializador perezoso, sin setState en efecto).
   const [status, setStatus] = useState(() => (hasRecentPendingOAuth() ? "retry" : "idle"));
   const s = useRef({ popup: null, msgH: null, poll: null, timer: null, retries: 0 });
+  // Aviso de cuenta bloqueada/suspendida (lo escribe el login rechazado o la API).
+  const [blocked, setBlocked] = useState(() => readBlocked());
+  useEffect(() => {
+    const onStorage = (e) => { if (e.key === BLOCK_KEY) setBlocked(readBlocked()); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   useEffect(() => {
     injectStyles();
@@ -289,6 +297,15 @@ export default function LoginScreen({ orgUnitId }) {
         {/* ── Estado: idle (pantalla inicial) ── */}
         {(status === "idle" || status === "redirect") && (
           <>
+            {blocked && (
+              <div role="alert" style={{
+                margin: "0 0 18px", padding: "12px 14px", borderRadius: 12,
+                background: "var(--critical-bg)", color: "var(--critical)",
+                fontSize: 13, lineHeight: 1.5, fontWeight: 600, textAlign: "left",
+              }}>
+                {blockMessage(blocked)} Si crees que es un error, comunícate con el área de Desarrollo Profesoral.
+              </div>
+            )}
             <h2 style={{ fontSize: 22, fontWeight: 900, color: "var(--text)", letterSpacing: "-0.02em", margin: "0 0 8px" }}>
               Bienvenido
             </h2>

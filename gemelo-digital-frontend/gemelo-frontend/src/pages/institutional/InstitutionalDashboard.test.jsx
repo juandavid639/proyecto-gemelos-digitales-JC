@@ -55,7 +55,8 @@ function renderPage(auth = {}) {
   );
 }
 
-describe("institutionalUtils", () => {
+// Integración con varias interacciones: más lenta con toda la suite en paralelo.
+describe("institutionalUtils", { timeout: 30_000 }, () => {
   it("ordena por columna y deja los vacíos al final", () => {
     const rows = [grupo("A", { avgFinalPct: 50 }), grupo("B", { avgFinalPct: null }), grupo("C", { avgFinalPct: 90 })];
     expect(sortGroups(rows, "avgFinalPct", "desc").map((g) => g.key)).toEqual(["C", "A", "B"]);

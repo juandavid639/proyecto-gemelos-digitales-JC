@@ -190,6 +190,38 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(AccessLogMiddleware)
 
+
+class UserBlockMiddleware(BaseHTTPMiddleware):
+    """Usuario bloqueado o suspendido CON la sesión abierta: se cierra su
+    sesión en la siguiente petición (401 cuenta_bloqueada; el frontend vuelve
+    al inicio de sesión y muestra el aviso)."""
+    _SKIP = ("/auth/", "/health", "/lti/", "/.well-known/")
+
+    async def dispatch(self, request: StarletteRequest, call_next):
+        path = request.url.path
+        if not path.startswith(self._SKIP):
+            auth = request.headers.get("authorization", "")
+            sid = auth[7:].strip() if auth.startswith("Bearer ") else request.cookies.get("gemelo_session_id")
+            if sid:
+                import asyncio as _asyncio
+                from app.state import delete_session, get_session
+                from app.services.user_access import block_status
+                sess = await _asyncio.to_thread(get_session, sid)
+                uid = str((sess or {}).get("user_id") or "")
+                blocked = await _asyncio.to_thread(block_status, uid) if uid else None
+                if blocked:
+                    await _asyncio.to_thread(delete_session, sid)
+                    until = blocked.get("until")
+                    from fastapi.responses import JSONResponse as _JSONResponse
+                    return _JSONResponse(status_code=401, content={
+                        "error": "cuenta_bloqueada",
+                        "status": blocked.get("status"),
+                        "until": until.isoformat() + "Z" if until else None,
+                    })
+        return await call_next(request)
+
+app.add_middleware(UserBlockMiddleware)
+
 # Request-id (último add = middleware más externo): cabecera X-Request-ID en
 # cada respuesta y prefijo [rid=...] en los logs de la app.
 from app.request_id import RequestIdMiddleware, install_log_filter

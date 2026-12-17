@@ -327,6 +327,17 @@ async def brightspace_callback(request: Request):
         except Exception as e:
             logger.warning("user role detection failed: %s", e)
 
+    # Usuario bloqueado o suspendido por el administrador: no recibe sesión.
+    if uid:
+        import asyncio as _asyncio
+        from app.services.user_access import block_status
+        blocked = await _asyncio.to_thread(block_status, uid)
+        if blocked:
+            logger.info("Login rechazado: user_id=%s está %s", uid, blocked.get("status"))
+            until = blocked.get("until")
+            until_iso = until.isoformat() + "Z" if until else ""
+            return RedirectResponse(url=f"{FRONTEND_BASE or ''}/#gemelo-bloqueado:{until_iso}", status_code=302)
+
     # Crear sesión
     session_id = secrets.token_urlsafe(32)
     save_session(session_id, {

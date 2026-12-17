@@ -14,6 +14,7 @@ import { downloadCsv } from "../utils/export";
 import CesaLoader from "../components/ui/CesaLoader";
 import AiAdminTools from "./admin/AiAdminTools";
 import InstitutionalRolesAdmin from "./admin/InstitutionalRolesAdmin";
+import UserAccessDialog, { AccessBadge } from "./admin/UserAccessDialog";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Panel de Administración — uso de la plataforma
@@ -104,13 +105,27 @@ function KpiCard({ icon, label, value, hint, accent }) {
 
 export default function AdminPanel() {
   const navigate = useNavigate();
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, authUser } = useAuth();
+  const myId = String(authUser?.user_id ?? "");
 
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [userQuery, setUserQuery] = useState("");
+  // Control de usuarios: bloqueados / suspendidos (user_id → registro)
+  const [accessMap, setAccessMap] = useState({});
+  const [onlyRestricted, setOnlyRestricted] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
+
+  const loadAccess = useCallback(async () => {
+    try {
+      const res = await apiGet("/gemelo/admin/user-access");
+      const map = {};
+      for (const it of res?.items || []) if (it.status !== "active") map[String(it.user_id)] = it;
+      setAccessMap(map);
+    } catch { /* el panel de uso sigue funcionando sin el control */ }
+  }, []);
 
   const load = useCallback(async (d) => {
     setLoading(true);
@@ -130,6 +145,10 @@ export default function AdminPanel() {
     load(days);
   }, [isSuperAdmin, days, load]);
 
+  useEffect(() => {
+    if (isSuperAdmin) loadAccess();
+  }, [isSuperAdmin, loadAccess]);
+
   const totals = data?.totals || {};
   const daily = useMemo(
     () => (Array.isArray(data?.daily) ? data.daily.map(d => ({ ...d, label: fmtDateShort(d.date) })) : []),
@@ -140,14 +159,16 @@ export default function AdminPanel() {
 
   const usersFiltered = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(u =>
+    const base = onlyRestricted ? users.filter(u => accessMap[String(u.user_id)]) : users;
+    if (!q) return base;
+    return base.filter(u =>
       String(u.name || "").toLowerCase().includes(q) ||
       String(u.email || "").toLowerCase().includes(q) ||
       String(u.user_id || "").includes(q) ||
       String(u.role || "").toLowerCase().includes(q)
     );
-  }, [users, userQuery]);
+  }, [users, userQuery, onlyRestricted, accessMap]);
+  const restrictedCount = Object.keys(accessMap).length;
 
   const exportUsersCsv = useCallback(() => {
     const headers = ["ID", "Nombre", "Email", "Rol", "Audiencia", "Primer ingreso", "Último ingreso", "Ingresos"];
@@ -353,6 +374,10 @@ export default function AdminPanel() {
                   </button>
                 </div>
 
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 8, cursor: "pointer" }}>
+                  <input type="checkbox" checked={onlyRestricted} onChange={(e) => setOnlyRestricted(e.target.checked)} />
+                  Solo bloqueados o suspendidos ({restrictedCount})
+                </label>
                 <div style={{ position: "relative", marginBottom: 12 }}>
                   <Search aria-hidden="true" size={14} strokeWidth={2.4} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
                   <input
@@ -385,6 +410,7 @@ export default function AdminPanel() {
                           <th style={{ padding: "6px 8px", fontWeight: 800 }}>Rol</th>
                           <th style={{ padding: "6px 8px", fontWeight: 800 }}>Último ingreso</th>
                           <th style={{ padding: "6px 8px", fontWeight: 800, textAlign: "right" }}>Ingresos</th>
+                          <th style={{ padding: "6px 8px", fontWeight: 800 }}>Acceso</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -416,6 +442,19 @@ export default function AdminPanel() {
                             </td>
                             <td style={{ padding: "9px 8px", textAlign: "right", fontWeight: 800, color: "var(--text)" }}>
                               {u.logins}
+                            </td>
+                            <td style={{ padding: "9px 8px", whiteSpace: "nowrap" }}>
+                              <AccessBadge item={accessMap[String(u.user_id)]} />
+                              {String(u.user_id) !== myId && !String(u.role || "").toLowerCase().includes("admin") && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingUser(u)}
+                                  aria-label={`Gestionar acceso de ${u.name || u.user_id}`}
+                                  style={{ marginLeft: 6, padding: "3px 8px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--card)", color: "var(--brand)", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "var(--font)" }}
+                                >
+                                  Gestionar
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -472,6 +511,22 @@ export default function AdminPanel() {
             <AiAdminTools />
 
             <InstitutionalRolesAdmin />
+            {editingUser && (
+              <UserAccessDialog
+                user={editingUser}
+                current={accessMap[String(editingUser.user_id)]}
+                onClose={() => setEditingUser(null)}
+                onDone={(item) => {
+                  const id = String(editingUser.user_id);
+                  setAccessMap((prev) => {
+                    const next = { ...prev };
+                    if (item && item.status !== "active") next[id] = item; else delete next[id];
+                    return next;
+                  });
+                  setEditingUser(null);
+                }}
+              />
+            )}
           </>
         )}
       </main>

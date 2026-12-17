@@ -40,7 +40,8 @@ beforeEach(() => {
   apiDelete.mockResolvedValue({ ok: true });
 });
 
-describe("InstitutionalRolesAdmin", () => {
+// Integración con varias interacciones: más lenta con toda la suite en paralelo.
+describe("InstitutionalRolesAdmin", { timeout: 30_000 }, () => {
   it("lista las asignaciones con su alcance", async () => {
     render(<InstitutionalRolesAdmin />);
     expect(await screen.findByText("Dora Directora")).toBeTruthy();

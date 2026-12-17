@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { clearBlocked, markBlocked } from "../utils/accountBlock";
 import { AuthContext } from "./useAuth";
 import { apiUrl, getSessionId, setSessionId, clearSessionId, authHeaders, onUnauthorized } from "../utils/api";
 
@@ -46,7 +47,16 @@ export function AuthProvider({ children }) {
         let _sid = null;
         let _hashOu = null;
         const _hash = window.location.hash;
+        // Login rechazado: cuenta bloqueada o suspendida por el administrador.
+        if (_hash.startsWith("#gemelo-bloqueado:")) {
+          const until = decodeURIComponent(_hash.slice("#gemelo-bloqueado:".length)) || null;
+          markBlocked({ until });
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          // Ventana emergente del login: la principal lee el aviso (localStorage).
+          if (window.opener && !window.opener.closed) { window.close(); return; }
+        }
         if (_hash.startsWith("#gemelo:")) {
+          clearBlocked();
           const parts = _hash.slice(1).split(":");
           if (parts.length >= 2) {
             _sid    = parts[1] || null;

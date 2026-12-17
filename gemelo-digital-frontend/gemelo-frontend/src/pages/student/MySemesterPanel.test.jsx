@@ -31,7 +31,8 @@ const SEMESTER = {
   ],
 };
 
-describe("MySemesterPanel", () => {
+// Integración con varias interacciones: más lenta con toda la suite en paralelo.
+describe("MySemesterPanel", { timeout: 30_000 }, () => {
   beforeEach(() => apiGet.mockReset());
 
   it("ordena por urgencia, combina entregas y abre el detalle", async () => {

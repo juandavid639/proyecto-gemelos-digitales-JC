@@ -313,6 +313,18 @@ class AssistantFeedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
 
 
+class UserAccess(Base):
+    """Bloqueo o suspensión de un usuario por el superadmin (app/services/user_access.py)."""
+    __tablename__ = "user_access"
+
+    user_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))          # blocked | suspended
+    until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class UserRole(Base):
     """Rol institucional asignado por el superadmin (ver app/services/roles.py)."""
     __tablename__ = "user_roles"
