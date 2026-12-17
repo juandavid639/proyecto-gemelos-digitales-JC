@@ -22,6 +22,7 @@ extra por request es una llamada cacheada.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, Request
@@ -34,6 +35,8 @@ from app.api.gemelo_admin import (
     _session_from_request, _SUPERADMIN_IDS, _ADMIN_ROLES,
 )
 from app.config import settings
+
+logger = logging.getLogger("uvicorn.error")
 
 # Lectores de coordinación: ven todos los cursos del panel de coordinador, pero
 # solo con datos ya guardados (sus tokens no leen la estructura institucional).
@@ -85,12 +88,6 @@ async def _role_name_in_course(
             params["bookmark"] = bookmark
         status, data = await _bs_get_cached(url, headers, params)
         if status != 200 or not isinstance(data, dict):
-            if bookmark is None:
-                # Primera página negada: este endpoint es de administración y
-                # con el token de un ESTUDIANTE Brightspace responde 403, así
-                # que todo estudiante quedaba como "no matriculado" (403 en su
-                # portal). Se pregunta por su propia matrícula en el curso.
-                return await _own_enrollment_role(headers, org_unit_id)
             break
         for it in (data.get("Items") or []):
             if not isinstance(it, dict):
@@ -112,7 +109,12 @@ async def _role_name_in_course(
         if not paging.get("HasMoreItems"):
             break
         bookmark = paging.get("Bookmark")
-    return None
+    # No apareció: este endpoint es de administración y con el token de un
+    # ESTUDIANTE Brightspace responde 403 o una lista incompleta (en producción
+    # 1 de 6 matrículas), y solo trae ofertas de curso (tipo 3). Antes eso
+    # dejaba a todo estudiante "no matriculado". Se pregunta por la propia
+    # matrícula en el curso, que cualquier usuario puede consultar.
+    return await _own_enrollment_role(headers, org_unit_id)
 
 
 async def _own_enrollment_role(headers: dict, org_unit_id: int) -> Optional[str]:
@@ -125,6 +127,7 @@ async def _own_enrollment_role(headers: dict, org_unit_id: int) -> Optional[str]
     )
     status, data = await _bs_get_cached(url, headers)
     if status != 200 or not isinstance(data, dict):
+        logger.info("course_auth: sin matrícula propia en ou=%s (HTTP %s)", org_unit_id, status)
         return None
     access = data.get("Access") or {}
     if access.get("IsActive") is False:

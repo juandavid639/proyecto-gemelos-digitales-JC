@@ -94,8 +94,31 @@ class TestRoleNameInCourse:
         monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
         assert await ca._role_name_in_course({}, "8325", 99999) is None
 
+    async def test_estudiante_con_lista_incompleta_usa_su_propia_matricula(self, monkeypatch):
+        """En producción, con token de estudiante el endpoint de administración
+        responde 200 pero con 1 de sus 6 matrículas."""
+        async def fake_get(url, headers, params=None):
+            if "/myenrollments/6791" in url:
+                return 200, {"OrgUnit": {"Id": 6791}, "Access": {"IsActive": True, "ClasslistRoleName": "Estudiante EF"}}
+            return 200, {"Items": [{"OrgUnit": {"Id": 41505}, "Role": {"Name": "Estudiante EF"}}],
+                         "PagingInfo": {"HasMoreItems": False}}
+
+        monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
+        assert ca.classify_role_name(await ca._role_name_in_course({}, "8325", 6791)) == "student"
+
+    async def test_matricula_inactiva_no_da_acceso(self, monkeypatch):
+        async def fake_get(url, headers, params=None):
+            if "/myenrollments/" in url:
+                return 200, {"Access": {"IsActive": False, "ClasslistRoleName": "Estudiante EF"}}
+            return 200, {"Items": [], "PagingInfo": {"HasMoreItems": False}}
+
+        monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
+        assert await ca._role_name_in_course({}, "8325", 6791) is None
+
     async def test_no_matriculado_devuelve_None(self, monkeypatch):
         async def fake_get(url, headers, params=None):
+            if "/myenrollments/" in url:
+                return 404, {}
             return 200, {"Items": [{"OrgUnit": {"Id": 999}, "Role": {"Name": "Instructor"}}],
                          "PagingInfo": {"HasMoreItems": False}}
         monkeypatch.setattr(ca, "_bs_get_cached", fake_get)
