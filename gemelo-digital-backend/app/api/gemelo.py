@@ -996,6 +996,8 @@ from app.api.gemelo_rubrics import router as _rubrics_router
 from app.api.gemelo_coordinator import router as _coordinator_router
 from app.api.gemelo_assistant import router as _assistant_router
 from app.api.gemelo_ai_admin import router as _ai_admin_router
+from app.api.gemelo_student_plan import router as _student_plan_router
+from app.api.gemelo_course_health import router as _course_health_router
 
 router.include_router(_outcomes_router)
 router.include_router(_debug_router)
@@ -1006,3 +1008,5 @@ router.include_router(_rubrics_router)
 router.include_router(_coordinator_router)
 router.include_router(_assistant_router)
 router.include_router(_ai_admin_router)
+router.include_router(_student_plan_router)
+router.include_router(_course_health_router)

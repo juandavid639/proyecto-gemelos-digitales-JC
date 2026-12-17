@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import CesaLoader from "../components/ui/CesaLoader";
 
 const StudentOverviewPanel = lazy(() => import("./StudentOverviewPanel"));
+const MySemesterPanel = lazy(() => import("./student/MySemesterPanel"));
 import {
   ResponsiveContainer,
   LineChart,
@@ -34,6 +35,7 @@ import useMediaQuery from "../hooks/useMediaQuery";
 import DueDateCalendar from "../components/dashboard/DueDateCalendar";
 import { APP_VERSION } from "../version";
 import StudentAssistant from "../components/ai/StudentAssistant";
+import PassPlanCard from "./student/PassPlanCard";
 
 /* ── Helpers ── */
 
@@ -264,6 +266,8 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
   // Antes era un estado local que arrancaba en claro y pisaba el tema global.
   const { darkMode, setDarkMode } = useTheme();
   const [showOverviewPanel, setShowOverviewPanel] = useState(false);
+  // "Mi semestre": todos mis cursos del periodo (solo en la vista propia)
+  const [showSemester, setShowSemester] = useState(false);
   const [showCoursePanel, setShowCoursePanel] = useState(false);
   // Drawer "Mis cursos": comportamiento de diálogo accesible (hook antes de cualquier return)
   const coursePanelRef = useDialogA11y({ open: showCoursePanel, onClose: () => setShowCoursePanel(false) });
@@ -398,6 +402,9 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
   useEffect(() => {
     if (impersonateOnMount) sessionStorage.removeItem("gemelo_impersonate_user");
   }, [impersonateOnMount]);
+  // Vista propia del estudiante (no SuperAdmin ni suplantación): los
+  // endpoints /gemelo/student/* siempre devuelven los datos de la sesión.
+  const isOwnView = !userIdOverride && !impersonateOnMount;
   const userName = authUser?.user_name || "Estudiante";
   const firstName = userName.split(" ")[0];
 
@@ -677,8 +684,24 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {/* Ver mi resumen general — solo para el propio estudiante o super admin */}
-          {allowOverviewPanel && (
+          {/* Mi semestre — todos mis cursos del periodo (vista propia) */}
+          {isOwnView && (
+            <button
+              onClick={() => setShowSemester(true)}
+              title="Ver todos mis cursos del semestre"
+              aria-label="Abrir Mi semestre"
+              style={{
+                display: "flex", alignItems: "center", gap: 6,
+                padding: "7px 14px", fontSize: 12, fontWeight: 700,
+                borderRadius: 10, border: "1px solid var(--brand)",
+                background: "var(--brand-light)", color: "var(--brand)", cursor: "pointer",
+              }}
+            >
+              📚 {isMobile ? "" : "Mi semestre"}
+            </button>
+          )}
+          {/* Ver resumen general — vista de SuperAdmin sobre otro estudiante */}
+          {allowOverviewPanel && !isOwnView && (
             <button
               onClick={() => setShowOverviewPanel(true)}
               title="Ver rendimiento general en todas mis asignaturas"
@@ -851,6 +874,15 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
           <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4, fontWeight: 500 }}>
             {courseName || `Curso ${orgUnitId}`}
           </div>
+          {isOwnView && (
+            <button
+              type="button"
+              onClick={() => setShowSemester(true)}
+              style={{ marginTop: 8, background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 12, fontWeight: 700, color: "var(--brand)", textAlign: "left" }}
+            >
+              📚 Ver todos mis cursos y próximas entregas en «Mi semestre» →
+            </button>
+          )}
         </div>
 
         {/* ── Fila principal: Mi nota + Mis asignaciones (estilo dashboard docente) ── */}
@@ -1006,6 +1038,13 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
             )}
           </Card>
         </div>
+
+        {/* ── ¿Qué necesito para aprobar? (solo vista propia) ── */}
+        {isOwnView && (
+          <div style={{ marginBottom: 20 }}>
+            <PassPlanCard orgUnitId={orgUnitId} />
+          </div>
+        )}
 
         {/* ── Resultados de Aprendizaje ── */}
         {macroUnits.length > 0 && (
@@ -1261,7 +1300,21 @@ export default function StudentPortal({ orgUnitIdOverride, userIdOverride, allow
         </div>
       </main>
 
-      {/* StudentOverviewPanel overlay — para que el estudiante vea su resumen general */}
+      {/* Mi semestre — todos los cursos del estudiante de la sesión */}
+      {showSemester && isOwnView && (
+        <Suspense fallback={
+          <div style={{ position: "fixed", inset: 0, zIndex: 300, background: "var(--bg)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "var(--muted)" }}>
+            Cargando Mi semestre...
+          </div>
+        }>
+          <MySemesterPanel
+            onClose={() => setShowSemester(false)}
+            onSelectCourse={(ou) => { setShowSemester(false); handleSelectCourse(ou); }}
+          />
+        </Suspense>
+      )}
+
+      {/* StudentOverviewPanel overlay — resumen general (vista SuperAdmin) */}
       {showOverviewPanel && userId && (
         <Suspense fallback={
           <div style={{ position: "fixed", inset: 0, zIndex: 300, background: "var(--bg)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "var(--muted)" }}>

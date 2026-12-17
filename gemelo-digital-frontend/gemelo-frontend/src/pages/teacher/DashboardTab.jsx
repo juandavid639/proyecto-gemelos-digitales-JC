@@ -1,11 +1,13 @@
 import AINarrativeSummary from "../../components/dashboard/AINarrativeSummary";
 import AssignmentsPanel from "../../components/dashboard/AssignmentsPanel";
+import CourseHealthCard from "../../components/dashboard/CourseHealthCard";
 import Breadcrumb from "../../components/ui/Breadcrumb";
 import { COLORS, colorForPct, colorForRisk } from "../../utils/colors";
 import ContextualTip from "../../components/ui/ContextualTip";
 import ErrorBoundary from "../../components/ui/ErrorBoundary";
 import LastUpdated from "../../components/ui/LastUpdated";
 import SmartAlerts from "../../components/dashboard/SmartAlerts";
+import TeacherAlerts from "../../components/dashboard/TeacherAlerts";
 import { DEFAULT_THRESHOLDS, contentTypeLabel, fmtGrade10FromPct, fmtPct } from "../../utils/helpers";
 import { CONTENT_TYPE_ICONS, SHOW_CONTENT_RHYTHM, fmtLastAccess } from "./utils";
 import { Card, CircularRing, CoverageBars, Divider, InfoTooltip, ProgressBar, StatusBadge } from "./primitives";
@@ -114,6 +116,14 @@ export function DashboardTab({
           </div>
         </div>
       </div>
+
+      {/* ── Alertas accionables del curso y salud de su estructura ── */}
+      {orgUnitId && (
+        <ErrorBoundary sectionName="Alertas del curso">
+          <TeacherAlerts key={`alerts-${orgUnitId}`} orgUnitId={orgUnitId} />
+          <CourseHealthCard key={`health-${orgUnitId}`} orgUnitId={orgUnitId} />
+        </ErrorBoundary>
+      )}
 
       {/* ── KPIs principales del curso (estilo tarjetas centradas, compacto) ── */}
       <div

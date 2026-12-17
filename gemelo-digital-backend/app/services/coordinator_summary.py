@@ -397,12 +397,21 @@ def count_content_toc(toc: Any) -> Dict[str, Any]:
 
 
 #|---------- Backlog de calificación ----------|
+STALE_PENDING_DAYS = 7           # entrega sin calificar "atrasada" (alertas del profesor)
+BACKLOG_FOLDERS_MAX = 20
+
+
 def grading_backlog_from_status(status: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     """Resume la salida de course_grading_status: entregas sin calificar y
-    antigüedad (días) de la más antigua."""
+    antigüedad (días) de la más antigua. `folders` (detalle por carpeta) y
+    `stalePending` (sin calificar hace más de STALE_PENDING_DAYS) los usan las
+    alertas del profesor; los resúmenes guardados antes no los traen."""
     pending = 0
     folders_with = 0
+    stale_total = 0
     oldest: Optional[datetime] = None
+    now = _aware(now)
+    folders: List[Dict[str, Any]] = []
     for f in (status.get("items") or []):
         if not isinstance(f, dict) or not f.get("ok"):
             continue
@@ -411,18 +420,38 @@ def grading_backlog_from_status(status: Dict[str, Any], now: datetime) -> Dict[s
             continue
         folders_with += 1
         pending += len(pg)
+        f_oldest: Optional[datetime] = None
+        f_stale = 0
         for p in pg:
             dt = _aware(_parse_iso_dt(p.get("submittedAt")))
             if dt and (oldest is None or dt < oldest):
                 oldest = dt
+            if dt and (f_oldest is None or dt < f_oldest):
+                f_oldest = dt
+            if dt and (now - dt).total_seconds() > STALE_PENDING_DAYS * 86400:
+                f_stale += 1
+        stale_total += f_stale
+        folders.append({
+            "id": f.get("id"),
+            "name": _strip_html(f.get("name")) or f"Asignación {f.get('id')}",
+            "pending": len(pg),
+            "stale": f_stale,
+            "oldestPendingDays": (
+                max(0, int((now - f_oldest).total_seconds() // 86400)) if f_oldest else None
+            ),
+        })
     days = None
     if oldest is not None:
-        days = max(0, int((_aware(now) - oldest).total_seconds() // 86400))
+        days = max(0, int((now - oldest).total_seconds() // 86400))
+    folders.sort(key=lambda x: (-(x["oldestPendingDays"] or -1), -x["pending"]))
     return {
         "pending": pending,
         "foldersWithPending": folders_with,
         "oldestPendingDays": days,
         "oldestPendingAt": _iso(oldest),
+        "stalePending": stale_total,
+        "staleDays": STALE_PENDING_DAYS,
+        "folders": folders[:BACKLOG_FOLDERS_MAX],
         "partial": bool(status.get("partial")),
     }
 

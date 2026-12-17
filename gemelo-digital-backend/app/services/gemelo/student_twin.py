@@ -113,6 +113,10 @@ class StudentTwinMixin:
         except Exception as e:
             qc_flags.append({"type": "role_resolve_failed", "message": str(e)})
 
+        # Rol REAL en el curso, antes de forzar la vista docente (el portal del
+        # estudiante usa los campos completos del gemelo). Se usa para lo que
+        # el estudiante NO debe ver, como la nota final aún no publicada.
+        real_is_teacher = access_level in ("teacher", "admin")
         force_teacher_mode = True
         if force_teacher_mode:
             access_level = "teacher"
@@ -1037,7 +1041,7 @@ class StudentTwinMixin:
             final_grade = (finals or {}).get(int(userId)) or {}
         except Exception as e:  # noqa: BLE001 — opcional
             logger.debug("final grade ou=%s user=%s no disponible: %s", orgUnitId, userId, e)
-        if not is_teacher and not final_grade.get("released"):
+        if not real_is_teacher and not final_grade.get("released"):
             final_grade = {}
         final_pct = final_grade.get("pct")
         # Con todo calificado, la nota final ES la de Brightspace (antes se
